@@ -1,6 +1,5 @@
 import os
 import requests
-import schedule
 import time
 import psycopg2
 from datetime import datetime
@@ -10,7 +9,7 @@ from dotenv import load_dotenv
 load_dotenv()
 WEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
 TRAFFIC_API_KEY = os.getenv("TRAFFIC_API_KEY")
-DB_PASSWORD = os.getenv("DB_PASSWORD")
+NEON_URL = os.getenv("DATABASE_URL")
 
 # 2. Database Connection Variables
 DB_NAME = "traffic_ml_db"
@@ -69,8 +68,8 @@ MAJOR_CORRIDORS = {
     "Pacific_Coast_Hwy_Malibu": {"lat": 34.0308, "lon": -118.5772}
 }
 
-# 4. Fetching Functions
-def fetch_weather_data(lat, lon):
+# 3. Fetching Functions
+def fetch_weather_data(lat, lon, location):
     url = f"https://api.openweathermap.org/data/2.5/weather?lat={lat}&lon={lon}&appid={WEATHER_API_KEY}&units=metric"
     try:
         response = requests.get(url, timeout=10)
@@ -82,10 +81,10 @@ def fetch_weather_data(lat, lon):
                 "weather_condition": data['weather'][0]['main']
             }
     except Exception as e:
-        print(f"Weather Fetch Error: {e}")
+        print(f"Weather Fetch Error for {location}: {e}")
     return None
 
-def fetch_traffic_data(lat, lon):
+def fetch_traffic_data(lat, lon, location):
     url = f"https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?key={TRAFFIC_API_KEY}&point={lat},{lon}"
     try:
         response = requests.get(url, timeout=10)
@@ -97,68 +96,60 @@ def fetch_traffic_data(lat, lon):
                 "confidence": data['flowSegmentData']['confidence']
             }
     except Exception as e:
-        print(f"Traffic Fetch Error: {e}")
+        print(f"Traffic Fetch Error for {location}: {e}")
     return None
 
-# 5. Database Insertion Function
-def save_to_database(corridor, lat, lon, weather, traffic):
+# 4. Updated Database Insertion Function
+def save_to_neon(location, lat, lon, temp, humidity, weather, current_speed, free_flow_speed):
     try:
-        # Create connection to PostgreSQL
-        conn = psycopg2.connect(
-            dbname=DB_NAME, user=DB_USER, password=DB_PASSWORD, host=DB_HOST, port=DB_PORT
-        )
-        cur = conn.cursor()
+        conn = psycopg2.connect(NEON_URL)
+        cursor = conn.cursor()
         
-        # SQL Insert Query
         insert_query = """
             INSERT INTO traffic_weather_data 
-            (corridor_name, latitude, longitude, temperature, humidity, weather_condition, current_speed, free_flow_speed, confidence)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            (location, latitude, longitude, temperature_c, humidity, weather_condition, current_speed_kmh, free_flow_speed_kmh)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """
+        cursor.execute(insert_query, (location, lat, lon, temp, humidity, weather, current_speed, free_flow_speed))
         
-        # Data tuple to match the %s placeholders
-        data_tuple = (
-            corridor, lat, lon, 
-            weather['temperature'], weather['humidity'], weather['weather_condition'],
-            traffic['current_speed'], traffic['free_flow_speed'], traffic['confidence']
-        )
-        
-        # Execute and commit changes
-        cur.execute(insert_query, data_tuple)
         conn.commit()
-        
-        cur.close()
+        cursor.close()
         conn.close()
-        print(f"💾 Saved {corridor} to PostgreSQL Database!")
+        print(f"✅ Saved {location} to Neon Cloud Database (with Lat/Lon & Humidity)!")
         
     except Exception as e:
-        print(f"❌ Database Error for {corridor}: {e}")
+        print(f"❌ Database Error for {location}: {e}")
 
-# 6. Main Ingestion Job
+# 5. Main Loop
 def main_ingestion_job():
-    print(f"\n[{datetime.now()}] --- Fetching & Saving Pipeline Started ---")
+    print(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] --- Cloud Ingestion Cycle Started ---")
     
-    for corridor, coords in MAJOR_CORRIDORS.items():
-        weather = fetch_weather_data(coords['lat'], coords['lon'])
-        traffic = fetch_traffic_data(coords['lat'], coords['lon'])
+    for location, coords in MAJOR_CORRIDORS.items():
+        lat = coords["lat"]
+        lon = coords["lon"]
         
-        if weather and traffic:
-            # Data ko console par dikhao aur database mein save karo
-            print(f"✅ Fetched: {corridor} | Speed: {traffic['current_speed']} km/h")
-            save_to_database(corridor, coords['lat'], coords['lon'], weather, traffic)
+        weather_data = fetch_weather_data(lat, lon, location)
+        traffic_data = fetch_traffic_data(lat, lon, location)
+        
+        if weather_data and traffic_data:
+            save_to_neon(
+                location=location,
+                lat=lat,
+                lon=lon,
+                temp=weather_data["temperature"],
+                humidity=weather_data["humidity"],
+                weather=weather_data["weather_condition"],
+                current_speed=traffic_data["current_speed"],
+                free_flow_speed=traffic_data["free_flow_speed"]
+            )
         else:
-            print(f"❌ Failed to get complete data for {corridor}.")
-            
-    print(f"[{datetime.now()}] --- Pipeline Cycle Complete ---\n")
-
-# 7. Run and Schedule the Job
-if __name__ == "__main__":
-    print("Initializing Data Ingestion & Storage Pipeline...")
-    main_ingestion_job()
-    # Schedule the job to run every 1 hour (24 times a day)
-    schedule.every(1).hours.do(main_ingestion_job)
-    print("\n⏳ Daemon is active. Saving data every 1 hour... (Press Ctrl+C to stop)")
-    
-    while True:
-        schedule.run_pending()
+            print(f"⚠️ Skipped {location} due to API failure.")
+        
         time.sleep(1)
+
+    print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] --- Pipeline Cycle Complete ---")
+
+if __name__ == "__main__":
+    print("Initializing Advanced Cloud MLOps Ingestion Pipeline...")
+    main_ingestion_job()
+    print("✅ Run Complete. Server going back to sleep.")
