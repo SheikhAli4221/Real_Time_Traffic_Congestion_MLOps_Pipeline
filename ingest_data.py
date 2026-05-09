@@ -68,88 +68,82 @@ MAJOR_CORRIDORS = {
     "Pacific_Coast_Hwy_Malibu": {"lat": 34.0308, "lon": -118.5772}
 }
 
-# 3. Fetching Functions
-def fetch_weather_data(lat, lon, location):
-    url = f"https://api.openweathermap.org/data/2.5/weather?lat={lat}&lon={lon}&appid={WEATHER_API_KEY}&units=metric"
-    try:
-        response = requests.get(url, timeout=10)
-        if response.status_code == 200:
-            data = response.json()
-            return {
-                "temperature": data['main']['temp'],
-                "humidity": data['main']['humidity'],
-                "weather_condition": data['weather'][0]['main']
-            }
-    except Exception as e:
-        print(f"Weather Fetch Error for {location}: {e}")
-    return None
-
-def fetch_traffic_data(lat, lon, location):
-    url = f"https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?key={TRAFFIC_API_KEY}&point={lat},{lon}"
-    try:
-        response = requests.get(url, timeout=10)
-        if response.status_code == 200:
-            data = response.json()
-            return {
-                "current_speed": data['flowSegmentData']['currentSpeed'],
-                "free_flow_speed": data['flowSegmentData']['freeFlowSpeed'],
-                "confidence": data['flowSegmentData']['confidence']
-            }
-    except Exception as e:
-        print(f"Traffic Fetch Error for {location}: {e}")
-    return None
-
-# 4. Updated Database Insertion Function
-def save_to_neon(location, lat, lon, temp, humidity, weather, current_speed, free_flow_speed):
-    try:
-        conn = psycopg2.connect(NEON_URL)
-        cursor = conn.cursor()
-        
-        insert_query = """
-            INSERT INTO traffic_weather_data 
-            (location, latitude, longitude, temperature_c, humidity, weather_condition, current_speed_kmh, free_flow_speed_kmh)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-        """
-        cursor.execute(insert_query, (location, lat, lon, temp, humidity, weather, current_speed, free_flow_speed))
-        
-        conn.commit()
-        cursor.close()
-        conn.close()
-        print(f"✅ Saved {location} to Neon Cloud Database (with Lat/Lon & Humidity)!")
-        
-    except Exception as e:
-        print(f"❌ Database Error for {location}: {e}")
-
-# 5. Main Loop
-def main_ingestion_job():
-    print(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] --- Cloud Ingestion Cycle Started ---")
+def fetch_and_store_data():
+    conn = psycopg2.connect(NEON_URL)
+    cursor = conn.cursor()
     
-    for location, coords in MAJOR_CORRIDORS.items():
-        lat = coords["lat"]
-        lon = coords["lon"]
-        
-        weather_data = fetch_weather_data(lat, lon, location)
-        traffic_data = fetch_traffic_data(lat, lon, location)
-        
-        if weather_data and traffic_data:
-            save_to_neon(
-                location=location,
-                lat=lat,
-                lon=lon,
-                temp=weather_data["temperature"],
-                humidity=weather_data["humidity"],
-                weather=weather_data["weather_condition"],
-                current_speed=traffic_data["current_speed"],
-                free_flow_speed=traffic_data["free_flow_speed"]
-            )
-        else:
-            print(f"⚠️ Skipped {location} due to API failure.")
-        
-        time.sleep(1)
+    for loc_name, coords in MAJOR_CORRIDORS.items():
+        # Smart Coordinate Extractor & Float Converter
+        try:
+            if isinstance(coords, dict):
+                lat = float(coords.get('lat'))
+                lon = float(coords.get('lon'))
+            else:
+                lat_str, lon_str = coords.split(',')
+                lat = float(lat_str)
+                lon = float(lon_str)
+                
+            # 1. Fetch Traffic Data
+            traffic_url = f"https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?point={lat},{lon}&key={TRAFFIC_API_KEY}"
+            traffic_res = requests.get(traffic_url).json()
+            
+            # 2. Fetch Weather Data
+            weather_url = f"https://api.openweathermap.org/data/2.5/weather?lat={lat}&lon={lon}&appid={WEATHER_API_KEY}&units=metric"
+            weather_res = requests.get(weather_url).json()
+            
+            # 3. Extract Features
+            if 'flowSegmentData' in traffic_res and 'main' in weather_res:
+                flow_data = traffic_res['flowSegmentData']
+                weather_data = weather_res
+                
+                timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                
+                # Traffic Features
+                current_speed = flow_data.get('currentSpeed', 0)
+                free_flow_speed = flow_data.get('freeFlowSpeed', 0)
+                current_travel_time = flow_data.get('currentTravelTime', 0)
+                free_flow_travel_time = flow_data.get('freeFlowTravelTime', 0)
+                confidence = flow_data.get('confidence', 1.0)
+                road_closure = flow_data.get('roadClosure', False)
+                
+                # Weather Features
+                temp_c = weather_data['main'].get('temp', 0)
+                humidity = weather_data['main'].get('humidity', 0)
+                weather_condition = weather_data.get('weather', [{}])[0].get('description', 'Unknown')
+                weather_main = weather_data.get('weather', [{}])[0].get('main', 'Unknown')
+                visibility = weather_data.get('visibility', 0)
+                wind_speed = weather_data.get('wind', {}).get('speed', 0.0)
+                feels_like = weather_data['main'].get('feels_like', 0.0)
 
-    print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] --- Pipeline Cycle Complete ---")
+                # 4. Save to Database
+                insert_query = """
+                INSERT INTO traffic_weather_data (
+                    location, timestamp, current_speed_kmh, free_flow_speed_kmh, 
+                    temperature_c, humidity, weather_condition, latitude, longitude,
+                    visibility, wind_speed, weather_main, feels_like,
+                    current_travel_time, free_flow_travel_time, confidence, road_closure
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """
+                
+                cursor.execute(insert_query, (
+                    loc_name, timestamp, current_speed, free_flow_speed, 
+                    temp_c, humidity, weather_condition, lat, lon,
+                    visibility, wind_speed, weather_main, feels_like,
+                    current_travel_time, free_flow_travel_time, confidence, road_closure
+                ))
+                
+                conn.commit()
+
+                print(f"✅ Extracted ALL 17 features for {loc_name}")
+                
+        except Exception as e:
+            print(f"❌ Error fetching {loc_name}: {e}")
+            conn.rollback() 
+            
+    conn.commit()
+    cursor.close()
+    conn.close()
+    print("🚀 Pipeline Run Complete!")
 
 if __name__ == "__main__":
-    print("Initializing Advanced Cloud MLOps Ingestion Pipeline...")
-    main_ingestion_job()
-    print("✅ Run Complete. Server going back to sleep.")
+    fetch_and_store_data()
