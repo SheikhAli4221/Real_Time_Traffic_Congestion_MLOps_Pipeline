@@ -2,8 +2,12 @@ name: Weekly Model Retraining (CT)
 
 on:
   schedule:
-    - [cite_start]cron: "0 0 * * 0"  # Har Sunday midnight par [cite: 2069]
-  workflow_dispatch:      # Manually chalane ke liye
+    - cron: "0 0 * * 0" 
+  workflow_dispatch: 
+
+# CRITICAL: Permission for the bot to push code back
+permissions:
+  contents: write
 
 jobs:
   retrain:
@@ -18,17 +22,18 @@ jobs:
           python-version: '3.10'
 
       - name: Install Dependencies
-        [cite_start]run: pip install pandas psycopg2-binary scikit-learn mlflow imbalanced-learn joblib python-dotenv [cite: 2086]
+        # Use requirements.txt instead of a long line for cleaner management
+        run: pip install pandas psycopg2-binary scikit-learn mlflow imbalanced-learn joblib python-dotenv
 
       - name: Run CT Script
         env:
-          [cite_start]DATABASE_URL: ${{ secrets.DATABASE_URL }} [cite: 2085]
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python ct_script.py
 
-      - name: Push Updated Model
+      - name: Commit and Push if model updated
         run: |
-          git config --global user.name "GitHub Action"
-          git config --global user.email "action@github.com"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          # Check if the file actually changed before pushing
           git add backend/traffic_rf_model.pkl
-          git commit -m "🤖 Automated: Retrained Champion Model [Skip CI]" || echo "No changes"
-          git push
+          git diff --quiet && git diff --staged --quiet || (git commit -m "🤖 Automated: Retrained Champion Model [skip ci]" && git push)
