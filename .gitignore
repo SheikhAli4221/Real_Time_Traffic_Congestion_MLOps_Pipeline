@@ -35,7 +35,6 @@ processed_data/
 # MLflow local tracking directory ko hide karna lazmi hai
 mlruns/
 # Heavy ML models (.pkl / .joblib) ko git par nahi dalte
-*.pkl
 *.joblib
 models/
 
