@@ -1,0 +1,27 @@
+name: Sync to Hugging Face Hub
+on:
+  push:
+    branches: [main, master] # Dono branches cover kar li
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+        with:
+          fetch-depth: 0
+          lfs: true # <--- YEH SAB SE ZAROORI HAI
+
+      - name: Install Git LFS
+        run: git lfs install
+
+      - name: Push to Hugging Face
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          # Username aur Space Name sahi se likhna
+          git remote add hf https://sheikhali4221:$HF_TOKEN@huggingface.co/spaces/sheikhali4221/traffic-ml
+          
+          # Force push to 'main' branch on HF
+          git push --force hf main
