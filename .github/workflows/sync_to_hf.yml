@@ -11,21 +11,18 @@ jobs:
         uses: actions/checkout@v3
         with:
           fetch-depth: 0
-          lfs: true # <--- YEH ZAROORI HAI: Taake asli file uthaye, pointer nahi
-
-      - name: Install Git LFS
-        run: git lfs install
+          lfs: true # <--- Sab se zaroori: Asli model file uthayega
 
       - name: Push to Hugging Face
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          # Pehle remote add karo (Safe side ke liye remove karke)
-          git remote remove hf || true
-          git remote add hf https://sheikhali4221:$HF_TOKEN@huggingface.co/spaces/sheikhali4221/traffic-ml
+          # Git LFS setup on runner
+          git lfs install
           
-          # LFS files ko push karne ki command
-          git lfs push hf main
+          # Remote config
+          git remote add hf https://sheikhali4221:$HF_TOKEN@huggingface.co/spaces/sheikhali4221/traffic-ml || true
           
-          # Sara code push karo
+          # Force push both LFS objects and code
+          # Yeh command model file ko sahi tareeke se HF ke storage mein phenk degi
           git push --force hf main
