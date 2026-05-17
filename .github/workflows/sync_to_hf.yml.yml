@@ -30,4 +30,4 @@ jobs:
           
           # Force push directly to Hugging Face space
           # REPACE 'YOUR_HF_USERNAME' AND 'YOUR_SPACE_NAME' BELOW!
-          git push --force https://sheikhali4221:$HF_TOKEN@huggingface.co/spaces/sheikhali4221/traffic-ml-backend master:main
+          git push --force https://sheikhali4221:$HF_TOKEN@huggingface.co/spaces/sheikhali4221/traffic-ml master:main

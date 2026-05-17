@@ -1,0 +1,14 @@
+FROM python:3.10
+WORKDIR /code
+
+# Hum backend folder se requirements copy kar rahe hain
+COPY ./backend/requirements.txt /code/requirements.txt
+RUN pip install --no-cache-dir --upgrade -r /code/requirements.txt
+
+# Backend folder ka sara maal root par copy kar do taake main.py mil jaye
+COPY ./backend /code/
+
+# Agar model file backend folder ke bahar hai toh usay bhi copy karo
+# COPY ./traffic_rf_model.pkl /code/traffic_rf_model.pkl
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "7860"]
