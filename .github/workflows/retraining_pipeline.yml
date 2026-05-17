@@ -2,10 +2,9 @@ name: Weekly Model Retraining (CT)
 
 on:
   schedule:
-    - cron: "0 0 * * 0" 
-  workflow_dispatch: 
+    - cron: "0 0 * * 0"
+  workflow_dispatch:
 
-# CRITICAL: Permission for the bot to push code back
 permissions:
   contents: write
 
@@ -22,7 +21,6 @@ jobs:
           python-version: '3.10'
 
       - name: Install Dependencies
-        # Use requirements.txt instead of a long line for cleaner management
         run: pip install pandas psycopg2-binary scikit-learn mlflow imbalanced-learn joblib python-dotenv
 
       - name: Run CT Script
@@ -30,10 +28,17 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python ct_script.py
 
-      - name: Commit and Push if model updated
+      - name: Smart Git Push
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          # Check if the file actually changed before pushing
-          git add backend/traffic_rf_model.pkl
-          git diff --quiet && git diff --staged --quiet || (git commit -m "🤖 Automated: Retrained Champion Model [skip ci]" && git push)
+          
+          # Force add use karo kyunke .gitignore ise rok raha hai
+          git add -f backend/traffic_rf_model.pkl
+          
+          if git diff --staged --quiet; then
+            echo "Nothing to update. Model was rejected or unchanged."
+          else
+            git commit -m "🤖 Automated: Retrained Champion Model [skip ci]"
+            git push
+          fi
