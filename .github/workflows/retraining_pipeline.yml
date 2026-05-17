@@ -1,0 +1,34 @@
+name: Weekly Model Retraining (CT)
+
+on:
+  schedule:
+    - [cite_start]cron: "0 0 * * 0"  # Har Sunday midnight par [cite: 2069]
+  workflow_dispatch:      # Manually chalane ke liye
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      - name: Install Dependencies
+        [cite_start]run: pip install pandas psycopg2-binary scikit-learn mlflow imbalanced-learn joblib python-dotenv [cite: 2086]
+
+      - name: Run CT Script
+        env:
+          [cite_start]DATABASE_URL: ${{ secrets.DATABASE_URL }} [cite: 2085]
+        run: python ct_script.py
+
+      - name: Push Updated Model
+        run: |
+          git config --global user.name "GitHub Action"
+          git config --global user.email "action@github.com"
+          git add backend/traffic_rf_model.pkl
+          git commit -m "🤖 Automated: Retrained Champion Model [Skip CI]" || echo "No changes"
+          git push

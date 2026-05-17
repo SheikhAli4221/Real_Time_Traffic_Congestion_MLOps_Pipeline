@@ -1,3 +1,22 @@
+# Data Ingestion & DB
 requests
 psycopg2-binary
 python-dotenv
+schedule
+
+# Data Science & EDA
+pandas
+numpy
+matplotlib
+seaborn
+
+# Machine Learning & MLOps
+scikit-learn
+mlflow
+joblib
+imbalanced-learn
+
+# Backend Serving
+fastapi
+uvicorn
+pydantic

@@ -1,0 +1,33 @@
+name: Deploy Backend to Hugging Face Spaces
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**' # Yeh action sirf tab chalegi jab backend folder mein koi change hoga
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Push backend to Hugging Face
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          # Go into the backend directory
+          cd backend
+          
+          # Initialize a temporary git repo to push ONLY the backend files
+          git init
+          git config user.name "GitHub Actions"
+          git config user.email "actions@github.com"
+          git add .
+          git commit -m "Automated deployment from GitHub"
+          
+          # Force push directly to Hugging Face space
+          # REPACE 'YOUR_HF_USERNAME' AND 'YOUR_SPACE_NAME' BELOW!
+          git push --force https://sheikhali4221:$HF_TOKEN@huggingface.co/spaces/sheikhali4221/traffic-ml-backend master:main

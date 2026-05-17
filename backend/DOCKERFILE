@@ -1,0 +1,14 @@
+# Base image
+FROM python:3.9-slim
+
+# Working directory setup
+WORKDIR /app
+
+# Copy all files to cloud
+COPY . /app
+
+# Install libraries
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Run FastAPI (Hugging Face strictly uses port 7860)
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "7860"]
