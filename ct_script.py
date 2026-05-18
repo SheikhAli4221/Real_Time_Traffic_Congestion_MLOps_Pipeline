@@ -11,12 +11,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL")
-# Ensure directory exists
-MODEL_DIR = "backend"
-MODEL_PATH = os.path.join(MODEL_DIR, "traffic_rf_model.pkl")
-
-if not os.path.exists(MODEL_DIR):
-    os.makedirs(MODEL_DIR)
+MODEL_PATH = "backend/traffic_rf_model.pkl"
 
 def continuous_training_pipeline():
     print("🚀 Starting Continuous Training (CT) Pipeline...")
