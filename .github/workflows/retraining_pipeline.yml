@@ -1,9 +1,9 @@
-name: Weekly Model Retraining (CT)
+name: Continuous Training (CT) Pipeline
 
 on:
   schedule:
-    - cron: "0 0 * * 0"
-  workflow_dispatch:
+    - cron: "0 0 */3 * *" # Strictly triggers every 3 days at midnight UTC
+  workflow_dispatch: # Allows you to press a button and test anytime
 
 permissions:
   contents: write
@@ -12,33 +12,42 @@ jobs:
   retrain:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
+      - name: Checkout Code with LFS support
         uses: actions/checkout@v3
+        with:
+          fetch-depth: 0
+          lfs: true # Ensures actual model binary is pulled, not just the text pointer
 
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
           python-version: '3.10'
 
-      - name: Install Dependencies
-        run: pip install pandas psycopg2-binary scikit-learn mlflow imbalanced-learn joblib python-dotenv
+      - name: Install Dependencies with Explicit Versions
+        run: |
+          pip install pandas psycopg2-binary joblib python-dotenv imbalanced-learn mlflow
+          # Force lock scikit-learn to match your active model environment
+          pip install scikit-learn==1.3.2 
 
       - name: Run CT Script
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python ct_script.py
 
-      - name: Smart Git Push
+      - name: Smart Git LFS Push back to GitHub
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           
-          # Force add use karo kyunke .gitignore ise rok raha hai
+          # Initialize LFS on the GitHub runner runner
+          git lfs install
+          
+          # Force add model because it might be in .gitignore
           git add -f backend/traffic_rf_model.pkl
           
           if git diff --staged --quiet; then
-            echo "Nothing to update. Model was rejected or unchanged."
+            echo "No performance victory. Challenger was rejected. Skipping push."
           else
-            git commit -m "🤖 Automated: Retrained Champion Model [skip ci]"
-            git push
+            git commit -m "🤖 Automated: Challenger achieved VICTORY! New Champion deployed. [skip ci]"
+            git push origin main
           fi

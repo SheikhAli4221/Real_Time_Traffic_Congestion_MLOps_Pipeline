@@ -1,17 +1,25 @@
 name: Sync to Hugging Face Hub
+
 on:
   push:
     branches: [main]
+  # 🚀 FIX: Yeh naya block dono workflows ko chain kar dega!
+  workflow_run:
+    workflows: ["Continuous Training (CT) Pipeline"] # Yahan CT file ke 'name' ka exact match hona chahiye
+    types:
+      - completed
 
 jobs:
   sync:
+    # 🚀 FIX: Yeh line check karegi ke CT pipeline successful hui thi ya fail
+    if: ${{ github.event.workflow_run.conclusion == 'success' || github.event_name == 'push' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v3
         with:
           fetch-depth: 0
-          lfs: true # Asli model file ko runner mein download karo
+          lfs: true
 
       - name: Push Clean Slate to Hugging Face
         env:
