@@ -1,35 +1,45 @@
-name: Deploy React Frontend
+name: Deploy Frontend to GitHub Pages
 
 on:
   push:
     branches:
-      - main  # Jab main branch par push ho, tabhi deploy ho
+      - main  # Jab main branch par push hoga
     paths:
-      - 'frontend/**' # Sirf frontend folder mein change hone par chale
+      - 'frontend/**' # Sirf frontend folder ke changes par
 
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend # Tumhara frontend folder path
-
     steps:
       - name: Checkout Code
         uses: actions/checkout@v3
 
-      - name: Setup Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@v3
         with:
           node-version: '20'
 
-      - name: Install Dependencies & Build
+      - name: Install & Build
         run: |
+          cd frontend
           npm install
           npm run build
 
-      - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@v3
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./frontend/dist # Vite ka build folder
+          path: './frontend/dist' # Vite build folder
+
+  deploy:
+    needs: build-and-deploy
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
