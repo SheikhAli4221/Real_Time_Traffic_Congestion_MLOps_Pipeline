@@ -38,11 +38,16 @@ function App() {
 
     try {
       const payload = { lat: latlng.lat, lng: latlng.lng };
-      const response = await axios.post('http://127.0.0.1:8000/predict', payload);
+      
+      // 🚀 THE FIX: Put your actual Hugging Face Space URL here!
+      // Format usually is: https://[username]-[spacename].hf.space/predict
+      const API_URL = 'https://sheikhali4221-traffic-ml.hf.space/predict'; 
+      
+      const response = await axios.post(API_URL, payload);
       setPredictionData(response.data);
     } catch (error) {
       console.error("API Error:", error);
-      alert("Error fetching data. Is backend running?");
+      alert("Error fetching data. Is backend running on Hugging Face?");
     } finally {
       setLoading(false);
     }
