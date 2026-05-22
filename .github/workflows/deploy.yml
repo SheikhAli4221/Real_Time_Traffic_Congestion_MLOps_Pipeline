@@ -3,12 +3,10 @@ name: Deploy Frontend to GitHub Pages
 on:
   push:
     branches:
-      - main
-    paths:
-      - 'frontend/**'
+      - main  # Main branch par push hone par
 
 jobs:
-  build:
+  build-and-deploy:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -21,20 +19,20 @@ jobs:
 
       - name: Install & Build
         run: |
-          cd frontend
+          # Folder change karne ki zaroorat nahi, root mein build chalao
           npm install
           npm run build
 
-      - name: Setup Pages # 🚀 YEH STEP MISSING THA
+      - name: Setup Pages
         uses: actions/configure-pages@v5
 
       - name: Upload Pages Artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: './frontend/dist'
+          path: './dist' # Vite default root mein 'dist' banata hai
 
   deploy:
-    needs: build
+    needs: build-and-deploy
     permissions:
       pages: write
       id-token: write
