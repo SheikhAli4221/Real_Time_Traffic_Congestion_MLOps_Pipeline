@@ -22,7 +22,6 @@ __pycache__/
 # 3. DATASETS & DATABASE (NO HEAVY FILES)
 # ==========================================
 *.csv
-*.json
 *.sqlite3
 *.db
 data/
