@@ -3,6 +3,7 @@ import { MapContainer, TileLayer, Marker, Popup, useMapEvents } from 'react-leaf
 import axios from 'axios';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import 'leaflet/dist/leaflet.css';
+import { HashRouter as Router, Routes, Route } from 'react-router-dom';
 
 // Fix for Leaflet marker icons
 import L from 'leaflet';
