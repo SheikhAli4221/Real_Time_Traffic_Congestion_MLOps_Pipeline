@@ -3,12 +3,12 @@ name: Deploy Frontend to GitHub Pages
 on:
   push:
     branches:
-      - main  # Jab main branch par push hoga
+      - main
     paths:
-      - 'frontend/**' # Sirf frontend folder ke changes par
+      - 'frontend/**'
 
 jobs:
-  build-and-deploy:
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -25,13 +25,16 @@ jobs:
           npm install
           npm run build
 
+      - name: Setup Pages # 🚀 YEH STEP MISSING THA
+        uses: actions/configure-pages@v5
+
       - name: Upload Pages Artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: './frontend/dist' # Vite build folder
+          path: './frontend/dist'
 
   deploy:
-    needs: build-and-deploy
+    needs: build
     permissions:
       pages: write
       id-token: write
