@@ -17,6 +17,7 @@
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "react-leaflet": "^5.0.0",
+    "react-router-dom": "^7.15.1",
     "recharts": "^3.8.1"
   },
   "devDependencies": {
@@ -30,6 +31,5 @@
     "globals": "^17.6.0",
     "vite": "^8.0.12"
   },
-
   "homepage": "https://sheikhali4221.github.io/Real_Time_Traffic_Congestion_MLOps_Pipeline"
 }
