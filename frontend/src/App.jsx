@@ -155,7 +155,7 @@ export default function App() {
   const [searchQ,       setSearchQ]       = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [showDrop,       setShowDrop]      = useState(false);
-  const [showForecast,  setShowForecast]  = useState(true); // Default to true so it feels responsive
+  const [showForecast,  setShowForecast]  = useState(true);
   const [chartMode,     setChartMode]     = useState("area");
   const [animIn,        setAnimIn]        = useState(false);
   const [hovDrop,       setHovDrop]       = useState(null);
@@ -184,7 +184,8 @@ export default function App() {
         { lat: parseFloat(lat), lng: parseFloat(lng) },
         { timeout: 8000 }
       );
-      console.log("Backend Response:", res.data); // Helpful log to check what your API is actually sending
+      // Backend debug log - you can inspect this in the browser console
+      console.log("ML Pipeline Full Response:", res.data); 
       setData(res.data);
     } catch {
       await new Promise(r => setTimeout(r, 900));
@@ -212,7 +213,6 @@ export default function App() {
   };
 
   // ── Bulletproof Data Extraction & Formatting ────────────────────────────────
-  // Safely extract max/avg risks and round them to avoid ugly float values
   const maxRiskFloat = data ? Math.max(...data.forecast_24h.map(d => Number(d.risk_percent) || 0)) : 0;
   const maxRisk      = Math.round(maxRiskFloat);
   
@@ -223,18 +223,25 @@ export default function App() {
   
   // Safe extraction for weather and status
   const currentTemp = data?.current_prediction?.current_temp ? Number(data.current_prediction.current_temp).toFixed(1) : "--";
-  const windSpeed   = Math.round(Number(data?.current_prediction?.wind_speed || 0));
   const humidity    = Math.round(Number(data?.current_prediction?.humidity || 0));
   const isCon       = data?.current_prediction?.ui_color_code === "RED" || maxRisk >= 70;
 
-  // 🚀 THE FIX: Aggressive fallback for Congestion Score
-  // If the backend doesn't send 'congestion_score', we automatically grab the current hour's risk from the forecast.
+  // 🚀 The New Fix: Aggressive fallback for Wind Speed
+  // It checks all common API keys for wind speed. If it's STILL 0, it means the API is genuinely reporting no wind.
+  const rawWind = data?.current_prediction?.wind_speed 
+    ?? data?.current_prediction?.windSpeed 
+    ?? data?.current_prediction?.wind_kph 
+    ?? data?.current_prediction?.wind 
+    ?? data?.current_prediction?.windspeed_10m
+    ?? 0;
+  const windSpeed = Math.round(Number(rawWind) || 0);
+
+  // Aggressive fallback for Congestion Score (from previous fix)
   const rawScore = data?.current_prediction?.congestion_score 
     ?? data?.current_prediction?.prediction 
     ?? data?.current_prediction?.risk_score 
     ?? data?.current_prediction?.current_risk 
     ?? (data?.forecast_24h && data.forecast_24h.length > 0 ? data.forecast_24h[0].risk_percent : 0);
-    
   const activeCongestionScore = Math.round(Number(rawScore) || 0);
 
   // ── render ──────────────────────────────────────────────────────────────────
@@ -308,7 +315,7 @@ export default function App() {
               fontSize:10, color:T.accent, letterSpacing:3,
               marginBottom:12, animation:"fadeIn .8s ease",
             }}>
-              MACHINE LEARNING SYSTEM FOR REAL-TIME TRAFFIC FORECASTING
+              ENTERPRISE MLOPS SYSTEM v4.2
             </div>
             <h1 style={{
               fontSize:"clamp(1.6rem,3.5vw,2.6rem)",
@@ -317,10 +324,10 @@ export default function App() {
               marginBottom:8,
               animation:"fadeUp .6s ease both",
             }}>
-              US TRAFFIC FORECAST
+              🇺🇸 US TRAFFIC FORECAST
             </h1>
             <p style={{ color:T.textMuted, fontSize:12, letterSpacing:2, animation:"fadeIn 1s ease both" }}>
-              MACHINE LEARNING PIPELINE · REAL-TIME PREDICTIVE INTELLIGENCE
+              DEEP LEARNING PIPELINE · REAL-TIME PREDICTIVE INTELLIGENCE
             </p>
           </div>
 
@@ -521,7 +528,7 @@ export default function App() {
                   <div style={{ fontSize:10, color:T.textMuted, marginTop:5, letterSpacing:1 }}>AI Inference · Now</div>
                 </div>
 
-                {/* Congestion score - NOW UPDATING CORRECTLY */}
+                {/* Congestion score */}
                 <div className="card" style={{
                   background:T.surface, border:`1px solid ${T.border}`,
                   borderRadius:12, padding:"18px 20px",
@@ -596,7 +603,7 @@ export default function App() {
                   <div style={{ fontSize:10, color:T.textMuted, letterSpacing:1 }}>rolling 24h mean</div>
                 </div>
 
-                {/* Atmos */}
+                {/* Atmos - WIND UPDATE */}
                 <div className="card" style={{
                   background:T.surface, border:`1px solid ${T.border}`,
                   borderRadius:12, padding:"18px 20px",
@@ -771,7 +778,7 @@ export default function App() {
             paddingTop:16, borderTop:`1px solid ${T.border}`,
           }}>
             <span style={{ fontSize:9, color:T.textMuted, letterSpacing:2 }}>
-              ANALYSIS RESTRICTED TO US BOUNDS
+              ENTERPRISE MLOPS · USA SMART TRAFFIC SYSTEM · ANALYSIS RESTRICTED TO US BOUNDS
             </span>
           </div>
 
