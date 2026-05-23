@@ -45,19 +45,18 @@ def health_check():
     return {
         "status": "Active",
         "model_loaded": True if model else False,
-        "runtime_core": "FastAPI-Docker-Symmetric"
+        "message": "Symmetric Inference Sandbox is Live!"
     }
 
 @app.post("/predict")
 def predict_traffic(location: LocationInput):
     global model
     
-    # Self-Healing pipeline reload switch
     if not model:
         try:
             model = joblib.load(MODEL_PATH)
         except:
-            raise HTTPException(status_code=500, detail="Production Model Artifact Registry is corrupt or empty.")
+            raise HTTPException(status_code=500, detail="Production Model Artifact Registry is corrupt.")
             
     if not OPENWEATHER_API_KEY:
         raise HTTPException(status_code=500, detail="Cloud API Token Security Gateway block active.")
@@ -68,15 +67,25 @@ def predict_traffic(location: LocationInput):
         if weather_res.status_code != 200:
             raise Exception("Weather Telemetry endpoint refused handshake.")
             
-        weather_list = weather_res.json()['list']
-        current_time = datetime.now()
+        weather_data = weather_res.json()
+        weather_list = weather_data['list']
+        
+        # 🔥 FIX 1: Timezone Correction (Bypassing UTC Server Drift)
+        # API response ke andar jo city timezone offset hai, use use karke real-time base align karenge
+        api_offset = weather_data.get('city', {}).get('timezone', 0)
+        base_time = datetime.utcnow() + timedelta(seconds=api_offset)
         
         feature_columns = ['hour', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c']
         features_list = []
+        parsed_hours = []
         
         for i in range(24):
-            future_time = current_time + timedelta(hours=i)
-            closest = min(weather_list, key=lambda x: abs(x['dt'] - future_time.timestamp()))
+            future_time = base_time + timedelta(hours=i)
+            target_ts = future_time.timestamp()
+            
+            # Sub-seconds matching algorithm for weather blocks
+            closest = min(weather_list, key=lambda x: abs(x['dt'] - target_ts))
+            parsed_hours.append((future_time, closest))
             
             features_list.append([
                 int(future_time.hour),
@@ -87,10 +96,9 @@ def predict_traffic(location: LocationInput):
                 float(closest['main']['temp'])
             ])
 
-        # Vectorized Numpy Matrix Bypass: Standardizing dataframe array blocks
+        # NumPy Array Bypass Matrix Injection
         input_matrix = pd.DataFrame(features_list, columns=feature_columns).values
         
-        # Checking dynamic classifier properties
         if not hasattr(model, "predict_proba"):
             preds = model.predict(input_matrix)
             risk_scores = [float(pred * 100) for pred in preds]
@@ -98,32 +106,32 @@ def predict_traffic(location: LocationInput):
             probs = model.predict_proba(input_matrix)
             risk_scores = [prob[1] * 100 for prob in probs]
 
-        # === INFERENCE MATRIX PACKAGING BLOCK ===
+        # 🔥 FIX 2: Symmetric Backward Compatibility Keys Mapping Block
         forecast_24h = []
         for i in range(24):
+            future_time, closest_weather = parsed_hours[i]
             risk = risk_scores[i]
-            future_time = current_time + timedelta(hours=i)
-            target_ts = future_time.timestamp()
-            closest_weather = min(weather_list, key=lambda x: abs(x['dt'] - target_ts))
-            
             color = "RED" if risk >= 35.0 else "GREEN"
             
-            # Dono keys shamil kardi hain (Purani bhi aur nayi bhi!) taake frontend crash na ho
+            # We provide duplicate mirror keys so no legacy frontend layers ever throw undefined variables
             forecast_24h.append({
                 "time": future_time.strftime("%H:00"),
                 "risk_percent": round(risk, 1),
-                "status": color,              # Purani structural key
-                "ui_color_code": color,        # Nayi dynamic key
-                "temp": closest_weather['main']['temp'],          # Purani key
-                "current_temp": closest_weather['main']['temp']   # Nayi key
+                "risk": round(risk, 1), 
+                "status": color,
+                "ui_color_code": color,
+                "temp": closest_weather['main']['temp'],
+                "current_temp": closest_weather['main']['temp']
             })
             
-        # Packaging payloads match for legacy frontend layers
+        current_risk = risk_scores[0]
+        current_color = "RED" if current_risk >= 35.0 else "GREEN"
+        
         return {
             "current_prediction": {
-                "prediction_code": 1 if risk_scores[0] >= 35.0 else 0,
-                "status": f"High Risk ({risk_scores[0]:.1f}%)" if risk_scores[0] >= 35.0 else "Normal Flow",
-                "ui_color_code": "RED" if risk_scores[0] >= 35.0 else "GREEN"
+                "prediction_code": 1 if current_risk >= 35.0 else 0,
+                "status": f"High Risk ({current_risk:.1f}%)" if current_risk >= 35.0 else "Normal Flow",
+                "ui_color_code": current_color
             },
             "forecast_24h": forecast_24h
         }
