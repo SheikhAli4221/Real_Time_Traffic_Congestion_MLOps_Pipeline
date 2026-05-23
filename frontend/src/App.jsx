@@ -21,9 +21,10 @@ const USA_BOUNDS  = [[24.396308, -125.0], [49.384358, -66.93457]];
 const USA_CENTER  = [37.0902, -95.7129];
 
 const TILE_LIGHT = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-const TILE_DARK  = "https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png";
+// Fix: Reliable open-source dark tiles without API key restrictions
+const TILE_DARK  = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
 const ATTR_LIGHT = '&copy; <a href="https://openstreetmap.org">OpenStreetMap</a>';
-const ATTR_DARK  = '&copy; <a href="https://stadiamaps.com">Stadia Maps</a>';
+const ATTR_DARK  = '&copy; <a href="https://carto.com/">CARTO</a>';
 
 const US_CORRIDORS = [
   { name: "Los Angeles — I-405 North",  lat: 34.0522, lng: -118.2437, state:"CA" },
@@ -154,7 +155,7 @@ export default function App() {
   const [mapTarget,     setMapTarget]     = useState(null);
   const [searchQ,       setSearchQ]       = useState("");
   const [searchResults, setSearchResults] = useState([]);
-  const [showDrop,      setShowDrop]      = useState(false);
+  const [showDrop,       setShowDrop]      = useState(false);
   const [showForecast,  setShowForecast]  = useState(false);
   const [chartMode,     setChartMode]     = useState("area");
   const [animIn,        setAnimIn]        = useState(false);
@@ -217,6 +218,13 @@ export default function App() {
   const avgRisk  = data ? Math.round(data.forecast_24h.reduce((a,b) => a + b.risk_percent, 0) / 24) : 0;
   const peakHour = data ? (data.forecast_24h.find(d => d.risk_percent === maxRisk)?.time ?? "--") : "--";
   const isCon    = data?.current_prediction?.ui_color_code === "RED";
+  
+  // Fix: Safe dynamic resolution for congestion score extraction from backend payload
+  const activeCongestionScore = data?.current_prediction 
+    ? (data.current_prediction.congestion_score !== undefined 
+        ? data.current_prediction.congestion_score 
+        : (data.current_prediction.prediction !== undefined ? data.current_prediction.prediction : 0))
+    : 0;
 
   // ── render ──────────────────────────────────────────────────────────────────
   return (
@@ -392,7 +400,9 @@ export default function App() {
             marginBottom:20,
             position:"relative",
           }}>
+            {/* Fix: Added explicit key binding triggered by tileUrl change to force Leaflet re-rendering */}
             <MapContainer
+              key={tileUrl}
               center={USA_CENTER}
               zoom={4}
               minZoom={4}
@@ -514,7 +524,7 @@ export default function App() {
                     CONGESTION SCORE
                   </div>
                   <div style={{ fontSize:28, fontWeight:900, color:T.accent, lineHeight:1, marginBottom:10 }}>
-                    {data.current_prediction.congestion_score}
+                    {activeCongestionScore}
                     <span style={{ fontSize:13, color:T.textMuted, fontWeight:400 }}>/100</span>
                   </div>
                   <div style={{
@@ -522,7 +532,7 @@ export default function App() {
                   }}>
                     <div style={{
                       height:"100%", borderRadius:3,
-                      width:`${data.current_prediction.congestion_score}%`,
+                      width: `${activeCongestionScore}%`,
                       background:`linear-gradient(90deg,${T.accent},${T.accent2})`,
                       transition:"width 1s ease",
                       animation:"barGrow 1s ease",
@@ -685,7 +695,7 @@ export default function App() {
                         <YAxis domain={[0,100]} stroke={T.textMuted} tick={{ fill:T.textMuted, fontSize:9 }} />
                         <Tooltip content={<ChartTooltip T={T}/>} />
                         <ReferenceLine y={70} stroke={T.redText}  strokeDasharray="5 3" strokeWidth={1.5}
-                          label={{ value:"HIGH",     fill:T.redText,  fontSize:8, position:"insideTopRight" }}/>
+                          label={{ value:"HIGH",      fill:T.redText,  fontSize:8, position:"insideTopRight" }}/>
                         <ReferenceLine y={40} stroke={T.accent2}  strokeDasharray="5 3" strokeWidth={1.5}
                           label={{ value:"MODERATE", fill:T.accent2, fontSize:8, position:"insideTopRight" }}/>
                         <Area type="monotone" dataKey="risk_percent"
@@ -719,7 +729,7 @@ export default function App() {
                 {/* Legend */}
                 <div style={{ display:"flex", gap:20, marginTop:14, flexWrap:"wrap" }}>
                   {[
-                    { col:T.greenText, label:"LOW RISK",  range:"0–39%" },
+                    { col:T.greenText, label:"LOW RISK",   range:"0–39%" },
                     { col:T.accent2,   label:"MODERATE",  range:"40–69%" },
                     { col:T.redText,   label:"HIGH RISK", range:"70–100%" },
                   ].map(({col,label,range}) => (
