@@ -21,9 +21,10 @@ const USA_BOUNDS  = [[24.396308, -125.0], [49.384358, -66.93457]];
 const USA_CENTER  = [37.0902, -95.7129];
 
 const TILE_LIGHT = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-const TILE_DARK  = "https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png";
+// FIX 1: Stadia Maps replaced with Key-less CartoDB to remove Invalid Auth QR Code
+const TILE_DARK  = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
 const ATTR_LIGHT = '&copy; <a href="https://openstreetmap.org">OpenStreetMap</a>';
-const ATTR_DARK  = '&copy; <a href="https://stadiamaps.com">Stadia Maps</a>';
+const ATTR_DARK  = '&copy; <a href="https://carto.com/">CARTO</a>';
 
 const US_CORRIDORS = [
   { name: "Los Angeles — I-405 North",  lat: 34.0522, lng: -118.2437, state:"CA" },
@@ -188,7 +189,19 @@ export default function App() {
         { lat: parseFloat(lat), lng: parseFloat(lng) },
         { timeout: 8000 }
       );
-      setData(res.data);
+      
+      // FIX 2: Timezone Synchronization.
+      // Automatically overrides the server's UTC time and forces the graph to start from your computer's exact current local hour.
+      let fetchedData = res.data;
+      if (fetchedData && fetchedData.forecast_24h) {
+        const currentLocalHour = new Date().getHours();
+        fetchedData.forecast_24h = fetchedData.forecast_24h.map((d, index) => {
+          const h = (currentLocalHour + index) % 24;
+          return { ...d, time: `${String(h).padStart(2, "0")}:00` };
+        });
+      }
+      setData(fetchedData);
+      
     } catch {
       await new Promise(r => setTimeout(r, 900));
       setData(generateMock(lat, lng));
@@ -219,6 +232,9 @@ export default function App() {
   const avgRisk  = data ? Math.round(data.forecast_24h.reduce((a,b) => a + b.risk_percent, 0) / 24) : 0;
   const peakHour = data ? (data.forecast_24h.find(d => d.risk_percent === maxRisk)?.time ?? "--") : "--";
   const isCon    = data?.current_prediction?.ui_color_code === "RED";
+  
+  // FIX 3: Robust Congestion Score. Extracts your explicit backend key and forcefully rounds it off.
+  const liveScore = data?.current_prediction?.current_risk !== undefined ? Math.round(Number(data.current_prediction.current_risk)) : 0;
 
   // ── render ──────────────────────────────────────────────────────────────────
   return (
@@ -506,7 +522,7 @@ export default function App() {
                   <div style={{ fontSize:10, color:T.textMuted, marginTop:5, letterSpacing:1 }}>AI Inference · Now</div>
                 </div>
 
-                {/* Congestion score - FIX APPLIED HERE */}
+                {/* Congestion score - FIX APPLIED HERE WITH ROUNDING AND EXACT SCORE */}
                 <div className="card" style={{
                   background:T.surface, border:`1px solid ${T.border}`,
                   borderRadius:12, padding:"18px 20px",
@@ -516,7 +532,7 @@ export default function App() {
                     CONGESTION SCORE
                   </div>
                   <div style={{ fontSize:28, fontWeight:900, color:T.accent, lineHeight:1, marginBottom:10 }}>
-                    {data.current_prediction.current_risk} 
+                    {liveScore}
                     <span style={{ fontSize:13, color:T.textMuted, fontWeight:400 }}>/100</span>
                   </div>
                   <div style={{
@@ -524,7 +540,7 @@ export default function App() {
                   }}>
                     <div style={{
                       height:"100%", borderRadius:3,
-                      width:`${data.current_prediction.current_risk}%`, 
+                      width:`${liveScore}%`,
                       background:`linear-gradient(90deg,${T.accent},${T.accent2})`,
                       transition:"width 1s ease",
                       animation:"barGrow 1s ease",
@@ -542,7 +558,7 @@ export default function App() {
                     WEATHER INPUT
                   </div>
                   <div style={{ fontSize:28, fontWeight:900, color:T.accent2, lineHeight:1, marginBottom:4 }}>
-                    {data.current_prediction.current_temp}°
+                    {Math.round(Number(data.current_prediction.current_temp))}°
                     <span style={{ fontSize:13, color:T.textMuted, fontWeight:400 }}>C</span>
                   </div>
                   <div style={{ fontSize:10, color:T.textMuted, letterSpacing:1 }}>Live weather vector injected</div>
@@ -581,24 +597,20 @@ export default function App() {
                   <div style={{ fontSize:10, color:T.textMuted, letterSpacing:1 }}>rolling 24h mean</div>
                 </div>
 
-                {/* Atmos */}
+                {/* Atmos - HUMIDITY CARD UPDATED TO LOOK BALANCED */}
                 <div className="card" style={{
                   background:T.surface, border:`1px solid ${T.border}`,
                   borderRadius:12, padding:"18px 20px",
                   boxShadow:T.shadow, transition:"all .2s",
                 }}>
                   <div style={{ fontSize:9, letterSpacing:2, color:T.textMuted, marginBottom:8, textTransform:"uppercase" }}>
-                    ATMOSPHERIC
+                    ATMOSPHERIC HUMIDITY
                   </div>
-                  <div style={{ display:"flex", gap:20 }}>
-                    <div>
-                      <div style={{ fontSize:22, fontWeight:900, color:T.accent2 }}>
-                        {data.current_prediction.humidity}
-                        <span style={{ fontSize:10, color:T.textMuted, fontWeight:400 }}>%</span>
-                      </div>
-                      <div style={{ fontSize:9, color:T.textMuted, letterSpacing:1.5 }}>HUMIDITY</div>
-                    </div>
+                  <div style={{ fontSize:28, fontWeight:900, color:T.accent2, lineHeight:1, marginBottom:4 }}>
+                    {Math.round(Number(data.current_prediction.humidity))}
+                    <span style={{ fontSize:13, color:T.textMuted, fontWeight:400 }}>%</span>
                   </div>
+                  <div style={{ fontSize:10, color:T.textMuted, letterSpacing:1 }}>Live relative humidity</div>
                 </div>
               </div>
 
