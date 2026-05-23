@@ -308,7 +308,7 @@ export default function App() {
               fontSize:10, color:T.accent, letterSpacing:3,
               marginBottom:12, animation:"fadeIn .8s ease",
             }}>
-              ENTERPRISE MLOPS SYSTEM v4.2
+              MACHINE LEARNING SYSTEM FOR REAL-TIME TRAFFIC FORECASTING
             </div>
             <h1 style={{
               fontSize:"clamp(1.6rem,3.5vw,2.6rem)",
@@ -317,10 +317,10 @@ export default function App() {
               marginBottom:8,
               animation:"fadeUp .6s ease both",
             }}>
-              🇺🇸 US TRAFFIC FORECAST
+              US TRAFFIC FORECAST
             </h1>
             <p style={{ color:T.textMuted, fontSize:12, letterSpacing:2, animation:"fadeIn 1s ease both" }}>
-              DEEP LEARNING PIPELINE · REAL-TIME PREDICTIVE INTELLIGENCE
+              MACHINE LEARNING PIPELINE · REAL-TIME PREDICTIVE INTELLIGENCE
             </p>
           </div>
 
@@ -771,7 +771,7 @@ export default function App() {
             paddingTop:16, borderTop:`1px solid ${T.border}`,
           }}>
             <span style={{ fontSize:9, color:T.textMuted, letterSpacing:2 }}>
-              ENTERPRISE MLOPS · USA SMART TRAFFIC SYSTEM · ANALYSIS RESTRICTED TO US BOUNDS
+              ANALYSIS RESTRICTED TO US BOUNDS
             </span>
           </div>
 
