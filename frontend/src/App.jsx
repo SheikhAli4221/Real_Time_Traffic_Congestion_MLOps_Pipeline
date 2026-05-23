@@ -106,7 +106,8 @@ const FlyToLocation = ({ target }) => {
 // ── Mock data ─────────────────────────────────────────────────────────────────
 const generateMock = (lat, lng) => {
   const seed  = Math.abs(Math.sin(lat * 7.3 + lng * 3.1) * 100) % 100;
-  const isCon = seed > 48;
+  const currentRisk = Math.round(seed);
+  const isCon = currentRisk >= 35.0;
   const temp  = Math.round(10 + ((lat - 25) / 25) * 15 + Math.random() * 6);
   const forecast = Array.from({ length: 24 }, (_, i) => {
     const h   = (new Date().getHours() + i) % 24;
@@ -122,6 +123,7 @@ const generateMock = (lat, lng) => {
       congestion_score: Math.round(seed),
       wind_speed:       Math.round(6 + Math.random() * 28),
       humidity:         Math.round(38 + Math.random() * 44),
+      current_risk:     currentRisk,
     },
     forecast_24h: forecast,
   };
@@ -154,7 +156,7 @@ export default function App() {
   const [mapTarget,     setMapTarget]     = useState(null);
   const [searchQ,       setSearchQ]       = useState("");
   const [searchResults, setSearchResults] = useState([]);
-  const [showDrop,      setShowDrop]      = useState(false);
+  const [showDrop,       setShowDrop]      = useState(false);
   const [showForecast,  setShowForecast]  = useState(false);
   const [chartMode,     setChartMode]     = useState("area");
   const [animIn,        setAnimIn]        = useState(false);
@@ -467,7 +469,7 @@ export default function App() {
                 marginBottom:16,
               }}/>
               <div style={{ color:T.accent, fontSize:12, letterSpacing:2, animation:"scanPulse 1.4s ease infinite" }}>
-                QUERYING DEEP LEARNING MODEL...
+                QUERYING MACHINE LEARNING MODEL...
               </div>
               <div style={{ color:T.textMuted, fontSize:10, marginTop:6, letterSpacing:1 }}>
                 INGESTING WEATHER · COMPUTING RISK VECTORS · FORECASTING 24H
@@ -504,7 +506,7 @@ export default function App() {
                   <div style={{ fontSize:10, color:T.textMuted, marginTop:5, letterSpacing:1 }}>AI Inference · Now</div>
                 </div>
 
-                {/* Congestion score */}
+                {/* Congestion score - FIX APPLIED HERE */}
                 <div className="card" style={{
                   background:T.surface, border:`1px solid ${T.border}`,
                   borderRadius:12, padding:"18px 20px",
@@ -514,7 +516,7 @@ export default function App() {
                     CONGESTION SCORE
                   </div>
                   <div style={{ fontSize:28, fontWeight:900, color:T.accent, lineHeight:1, marginBottom:10 }}>
-                    {data.current_prediction.congestion_score}
+                    {data.current_prediction.current_risk} 
                     <span style={{ fontSize:13, color:T.textMuted, fontWeight:400 }}>/100</span>
                   </div>
                   <div style={{
@@ -522,7 +524,7 @@ export default function App() {
                   }}>
                     <div style={{
                       height:"100%", borderRadius:3,
-                      width:`${data.current_prediction.congestion_score}%`,
+                      width:`${data.current_prediction.current_risk}%`, 
                       background:`linear-gradient(90deg,${T.accent},${T.accent2})`,
                       transition:"width 1s ease",
                       animation:"barGrow 1s ease",
@@ -678,7 +680,7 @@ export default function App() {
                         <YAxis domain={[0,100]} stroke={T.textMuted} tick={{ fill:T.textMuted, fontSize:9 }} />
                         <Tooltip content={<ChartTooltip T={T}/>} />
                         <ReferenceLine y={70} stroke={T.redText}  strokeDasharray="5 3" strokeWidth={1.5}
-                          label={{ value:"HIGH",     fill:T.redText,  fontSize:8, position:"insideTopRight" }}/>
+                          label={{ value:"HIGH",      fill:T.redText,  fontSize:8, position:"insideTopRight" }}/>
                         <ReferenceLine y={40} stroke={T.accent2}  strokeDasharray="5 3" strokeWidth={1.5}
                           label={{ value:"MODERATE", fill:T.accent2, fontSize:8, position:"insideTopRight" }}/>
                         <Area type="monotone" dataKey="risk_percent"
@@ -712,7 +714,7 @@ export default function App() {
                 {/* Legend */}
                 <div style={{ display:"flex", gap:20, marginTop:14, flexWrap:"wrap" }}>
                   {[
-                    { col:T.greenText, label:"LOW RISK",  range:"0–39%" },
+                    { col:T.greenText, label:"LOW RISK",   range:"0–39%" },
                     { col:T.accent2,   label:"MODERATE",  range:"40–69%" },
                     { col:T.redText,   label:"HIGH RISK", range:"70–100%" },
                   ].map(({col,label,range}) => (
