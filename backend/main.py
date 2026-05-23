@@ -120,5 +120,9 @@ def predict_traffic(location: LocationInput):
             "current_prediction": forecast_24h[0],
             "forecast_24h": forecast_24h
         }
+    # main.py ke bilkul end par jo except block hai usko isse replace kardo:
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        import traceback
+        error_details = traceback.format_exc()
+        print(f"🚨 CRITICAL RUNTIME CRASH LOG:\n{error_details}") # Yeh HF logs mein poora sach uglega
+        raise HTTPException(status_code=400, detail=f"Inference Crash: {str(e)} | Context: {error_details.splitlines()[-1]}")
