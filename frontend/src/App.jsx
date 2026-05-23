@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap, Rectangle } from "react-leaflet";
 import axios from "axios";
 import {
@@ -21,9 +21,9 @@ const USA_BOUNDS  = [[24.396308, -125.0], [49.384358, -66.93457]];
 const USA_CENTER  = [37.0902, -95.7129];
 
 const TILE_LIGHT = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-const TILE_DARK  = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+const TILE_DARK  = "https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png";
 const ATTR_LIGHT = '&copy; <a href="https://openstreetmap.org">OpenStreetMap</a>';
-const ATTR_DARK  = '&copy; <a href="https://carto.com/">CARTO</a>';
+const ATTR_DARK  = '&copy; <a href="https://stadiamaps.com">Stadia Maps</a>';
 
 const US_CORRIDORS = [
   { name: "Los Angeles — I-405 North",  lat: 34.0522, lng: -118.2437, state:"CA" },
@@ -40,42 +40,44 @@ const US_CORRIDORS = [
 
 // ── Theme tokens ─────────────────────────────────────────────────────────────
 const LIGHT = {
-  bg:           "#f8fafc",
+  bg:           "#f0f4f8",
+  bgInner:      "#ffffff",
   surface:      "#ffffff",
-  surfaceAlt:   "#f1f5f9",
-  border:       "#e2e8f0",
-  accent:       "#3b82f6",
-  accent2:      "#f97316",
-  text:         "#0f172a",
-  textMuted:    "#64748b",
-  shadow:       "0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1)",
-  shadowHover:  "0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1)",
-  chartLine:    "#3b82f6",
-  greenText:    "#10b981",
-  redText:      "#ef4444",
-  greenBg:      "rgba(16, 185, 129, 0.1)",
-  redBg:        "rgba(239, 68, 68, 0.1)",
-  badgeAccent:  "#eff6ff",
-  scrollbar:    "#cbd5e1",
+  surfaceAlt:   "#f7fafc",
+  border:       "rgba(0,0,0,0.09)",
+  accent:       "#1a6fc4",
+  accent2:      "#e05a00",
+  text:         "#0f1e2e",
+  textMuted:    "#5a7290",
+  shadow:       "0 2px 16px rgba(0,0,0,0.07)",
+  shadowHover:  "0 6px 24px rgba(0,0,0,0.13)",
+  chartLine:    "#1a6fc4",
+  greenText:    "#0a6e35",
+  redText:      "#c0281a",
+  greenBg:      "#eafaf1",
+  redBg:        "#fdf0ee",
+  badgeAccent:  "#e8f1fb",
+  scrollbar:    "#c0cfe0",
 };
 const DARK = {
-  bg:           "#0f172a",
-  surface:      "#1e293b",
-  surfaceAlt:   "#0f172a",
-  border:       "#334155",
+  bg:           "#0b0f1a",
+  bgInner:      "#111827",
+  surface:      "#141c2e",
+  surfaceAlt:   "#0f1520",
+  border:       "rgba(255,255,255,0.07)",
   accent:       "#38bdf8",
   accent2:      "#fb923c",
-  text:         "#f8fafc",
-  textMuted:    "#94a3b8",
-  shadow:       "0 4px 6px -1px rgba(0, 0, 0, 0.5)",
-  shadowHover:  "0 20px 25px -5px rgba(0, 0, 0, 0.5)",
+  text:         "#e2eaf4",
+  textMuted:    "#5e7a96",
+  shadow:       "0 2px 20px rgba(0,0,0,0.4)",
+  shadowHover:  "0 6px 28px rgba(56,189,248,0.12)",
   chartLine:    "#38bdf8",
   greenText:    "#34d399",
   redText:      "#f87171",
-  greenBg:      "rgba(52, 211, 153, 0.15)",
-  redBg:        "rgba(248, 113, 113, 0.15)",
-  badgeAccent:  "rgba(56, 189, 248, 0.1)",
-  scrollbar:    "#334155",
+  greenBg:      "rgba(52,211,153,0.1)",
+  redBg:        "rgba(248,113,113,0.1)",
+  badgeAccent:  "rgba(56,189,248,0.1)",
+  scrollbar:    "#1e2d44",
 };
 
 // ── Leaflet helpers ───────────────────────────────────────────────────────────
@@ -101,7 +103,7 @@ const FlyToLocation = ({ target }) => {
   return null;
 };
 
-// ── Mock data (Wind completely removed) ───────────────────────────────────────
+// ── Mock data ─────────────────────────────────────────────────────────────────
 const generateMock = (lat, lng) => {
   const seed  = Math.abs(Math.sin(lat * 7.3 + lng * 3.1) * 100) % 100;
   const isCon = seed > 48;
@@ -114,11 +116,11 @@ const generateMock = (lat, lng) => {
   });
   return {
     current_prediction: {
-      status:           isCon ? `High Risk (${Math.round(seed)}%)` : "Normal Flow",
-      prediction_code:  isCon ? 1 : 0,
+      status:           isCon ? "HIGH CONGESTION" : "TRAFFIC CLEAR",
       ui_color_code:    isCon ? "RED" : "GREEN",
       current_temp:     temp,
-      current_risk:     Math.round(seed), // Now strictly mimicking what the Python backend should send
+      congestion_score: Math.round(seed),
+      wind_speed:       Math.round(6 + Math.random() * 28),
       humidity:         Math.round(38 + Math.random() * 44),
     },
     forecast_24h: forecast,
@@ -128,24 +130,24 @@ const generateMock = (lat, lng) => {
 // ── Custom tooltip ────────────────────────────────────────────────────────────
 const ChartTooltip = ({ active, payload, label, T }) => {
   if (!active || !payload?.length) return null;
-  const v     = Math.round(payload[0].value);
+  const v     = payload[0].value;
   const level = v >= 70 ? "HIGH" : v >= 40 ? "MODERATE" : "LOW";
   const col   = v >= 70 ? T.redText : v >= 40 ? T.accent2 : T.greenText;
   return (
     <div style={{
       background: T.surface, border: `1px solid ${T.border}`,
-      borderRadius: 8, padding: "8px 12px", boxShadow: T.shadow,
+      borderRadius: 10, padding: "10px 16px", boxShadow: T.shadow,
     }}>
-      <div style={{ color: T.textMuted, fontSize: 11, marginBottom: 2 }}>{label}</div>
-      <div style={{ color: T.text,      fontSize: 20, fontWeight: 800, lineHeight: 1 }}>{v}%</div>
-      <div style={{ color: col,         fontSize: 9, fontWeight: 700, letterSpacing: 1, marginTop: 4 }}>{level} RISK</div>
+      <div style={{ color: T.textMuted, fontSize: 11, marginBottom: 3 }}>{label}</div>
+      <div style={{ color: T.text,      fontSize: 22, fontWeight: 800, lineHeight: 1 }}>{v}%</div>
+      <div style={{ color: col,         fontSize: 10, fontWeight: 700, letterSpacing: 1.5, marginTop: 4 }}>{level} RISK</div>
     </div>
   );
 };
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 export default function App() {
-  const [dark,          setDark]          = useState(false);
+  const [dark,          setDark]          = useState(true);
   const [data,          setData]          = useState(null);
   const [loading,       setLoading]       = useState(false);
   const [markerPos,     setMarkerPos]     = useState(null);
@@ -153,9 +155,10 @@ export default function App() {
   const [searchQ,       setSearchQ]       = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [showDrop,      setShowDrop]      = useState(false);
-  const [showForecast,  setShowForecast]  = useState(true);
+  const [showForecast,  setShowForecast]  = useState(false);
   const [chartMode,     setChartMode]     = useState("area");
   const [animIn,        setAnimIn]        = useState(false);
+  const [hovChip,       setHovChip]       = useState(null);
   const [hovDrop,       setHovDrop]       = useState(null);
 
   const T = dark ? DARK : LIGHT;
@@ -164,6 +167,7 @@ export default function App() {
 
   useEffect(() => { setTimeout(() => setAnimIn(true), 80); }, []);
 
+  // search filter
   useEffect(() => {
     if (!searchQ.trim()) { setSearchResults([]); return; }
     const q = searchQ.toLowerCase();
@@ -175,6 +179,7 @@ export default function App() {
   const fetchData = useCallback(async (lat, lng) => {
     setLoading(true);
     setData(null);
+    setShowForecast(false);
     try {
       const res = await axios.post(
         "https://sheikhali4221-traffic-ml.hf.space/predict",
@@ -207,52 +212,34 @@ export default function App() {
     setShowDrop(false);
   };
 
-  // ── Smart Data Extraction (Wind logic deleted, Live Score optimized) ────────
-  const maxRiskFloat = data ? Math.max(...data.forecast_24h.map(d => Number(d.risk_percent) || 0)) : 0;
-  const maxRisk      = Math.round(maxRiskFloat);
-  
-  const avgRiskFloat = data ? data.forecast_24h.reduce((a, b) => a + (Number(b.risk_percent) || 0), 0) / 24 : 0;
-  const avgRisk      = Math.round(avgRiskFloat);
-  
-  const peakHour     = data ? (data.forecast_24h.find(d => Number(d.risk_percent) === maxRiskFloat)?.time ?? "--") : "--";
-  
-  const currentTemp = data?.current_prediction?.current_temp ?? data?.current_prediction?.temp;
-  const displayTemp = currentTemp !== undefined ? Number(currentTemp).toFixed(1) : "--";
-  const humidity    = Math.round(Number(data?.current_prediction?.humidity || 0));
+  // derived
+  const maxRisk  = data ? Math.max(...data.forecast_24h.map(d => d.risk_percent)) : 0;
+  const avgRisk  = data ? Math.round(data.forecast_24h.reduce((a,b) => a + b.risk_percent, 0) / 24) : 0;
+  const peakHour = data ? (data.forecast_24h.find(d => d.risk_percent === maxRisk)?.time ?? "--") : "--";
+  const isCon    = data?.current_prediction?.ui_color_code === "RED";
 
-  // Extract from string in case Python backend isn't updated yet, just as a safety net
-  let extractedStringRisk = 0;
-  const statusStr = data?.current_prediction?.status || "";
-  const match = statusStr.match(/([\d.]+)%/);
-  if (match) extractedStringRisk = parseFloat(match[1]);
-
-  // Priority: 1. Explicit current_risk (Python fix), 2. Regex string extraction, 3. Hard 0 (NO GRAPH FALLBACK)
-  const rawScore = data?.current_prediction?.current_risk ?? extractedStringRisk;
-  const activeCongestionScore = Math.round(Number(rawScore) || 0);
-
-  // Status is tightly bound to exact prediction logic
-  const isCon = data?.current_prediction?.prediction_code === 1 || activeCongestionScore >= 35;
-
+  // ── render ──────────────────────────────────────────────────────────────────
   return (
     <>
       <style>{`
         *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
-        html,body,#root{width:100%;min-height:100vh;background:${T.bg};transition: background .3s ease;}
-        body{font-family:system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;}
+        html,body,#root{width:100%;min-height:100vh;background:${T.bg};}
+        body{transition:background .35s;}
         @keyframes spin    { to{transform:rotate(360deg);} }
-        @keyframes fadeUp  { from{opacity:0;transform:translateY(12px);} to{opacity:1;transform:translateY(0);} }
+        @keyframes fadeUp  { from{opacity:0;transform:translateY(18px);} to{opacity:1;transform:translateY(0);} }
         @keyframes fadeIn  { from{opacity:0;} to{opacity:1;} }
+        @keyframes barGrow { from{width:0%;} to{width:var(--w);} }
         @keyframes scanPulse { 0%,100%{opacity:.6;} 50%{opacity:1;} }
         .leaflet-container{width:100%!important;height:100%!important;}
-        .leaflet-control-attribution{font-size:9px!important;opacity:.4;}
-        ::-webkit-scrollbar{width:6px;}
+        .leaflet-control-attribution{font-size:9px!important;opacity:.5;}
+        ::-webkit-scrollbar{width:5px;}
         ::-webkit-scrollbar-track{background:transparent;}
-        ::-webkit-scrollbar-thumb{background:${T.scrollbar};border-radius:10px;}
-        .chip{background:${T.surface}!important; border:1px solid ${T.border}!important; color:${T.text}!important;}
-        .chip:hover{border-color:${T.accent}!important; background:${T.badgeAccent}!important; transform:translateY(-1px); box-shadow:${T.shadow};}
-        .card{background:${T.surface}; border:1px solid ${T.border}; color:${T.text}; box-shadow:${T.shadow}; transition: transform .2s ease, box-shadow .2s ease;}
-        .card:hover{transform:translateY(-2px); box-shadow:${T.shadowHover};}
-        .forecast-btn:hover{background:${T.badgeAccent}!important;}
+        ::-webkit-scrollbar-thumb{background:${T.scrollbar};border-radius:3px;}
+        input::placeholder{color:${T.textMuted};}
+        .chip:hover{border-color:${T.accent}!important;color:${T.accent}!important;transform:translateY(-1px);box-shadow:${T.shadowHover};}
+        .card:hover{transform:translateY(-2px);box-shadow:${T.shadowHover};}
+        .forecast-btn:hover{background:${T.badgeAccent}!important;box-shadow:0 0 20px ${T.accent}22;}
+        .theme-toggle:hover{opacity:.85;}
       `}</style>
 
       <div style={{
@@ -260,54 +247,94 @@ export default function App() {
         width: "100%",
         background: T.bg,
         color: T.text,
-        padding: "0 0 50px 0",
-        transition: "background .3s ease, color .3s ease"
+        fontFamily: "'JetBrains Mono','Fira Code','Courier New',monospace",
+        transition: "background .35s, color .3s",
+        padding: "0 0 40px 0",
       }}>
         <div style={{
-          maxWidth: "1440px",
+          maxWidth: 1280,
           margin: "0 auto",
-          padding: "24px",
+          padding: "28px 24px",
           opacity: animIn ? 1 : 0,
-          transform: animIn ? "translateY(0)" : "translateY(15px)",
-          transition: "opacity .5s ease, transform .5s ease",
+          transform: animIn ? "translateY(0)" : "translateY(22px)",
+          transition: "opacity .7s ease, transform .7s ease",
         }}>
 
           {/* ── Header ── */}
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px", borderBottom: `1px solid ${T.border}`, paddingBottom: "16px" }}>
-            <div>
-              <div style={{ display: "inline-block", padding: "2px 8px", background: T.badgeAccent, border: `1px solid ${T.accent}30`, borderRadius: "4px", fontSize: "10px", color: T.accent, fontWeight: "700", marginBottom: "4px" }}>
-                PRODUCTION ENGINE V4.2
-              </div>
-              <h1 style={{ fontSize: "24px", fontWeight: "800", letterSpacing: "-0.5px" }}>US Traffic Intelligence Pipeline</h1>
-            </div>
-            
+          <div style={{ textAlign:"center", marginBottom:28, position:"relative" }}>
+            {/* Dark / Light toggle */}
             <button
+              className="theme-toggle"
               onClick={() => setDark(d => !d)}
               style={{
-                background: T.surface, border: `1px solid ${T.border}`, borderRadius: "8px", padding: "8px 14px", color: T.text, cursor: "pointer", fontSize: "13px", display: "flex", alignItems: "center", gap: "6px", boxShadow: T.shadow, fontWeight: "600"
+                position: "absolute", right: 0, top: 0,
+                background: T.surface,
+                border: `1px solid ${T.border}`,
+                borderRadius: 40,
+                padding: "8px 18px",
+                color: T.text,
+                cursor: "pointer",
+                fontSize: 13,
+                fontFamily: "inherit",
+                display: "flex", alignItems: "center", gap: 8,
+                boxShadow: T.shadow,
+                transition: "all .25s",
               }}
             >
-              {dark ? "☀️ Light Mode" : "🌙 Dark Mode"}
+              {dark ? "☀️ Light" : "🌙 Dark"}
             </button>
+
+            <div style={{
+              display:"inline-block", padding:"4px 16px",
+              border:`1px solid ${T.accent}`, borderRadius:20,
+              fontSize:10, color:T.accent, letterSpacing:3,
+              marginBottom:12, animation:"fadeIn .8s ease",
+            }}>
+              ENTERPRISE MLOPS SYSTEM v4.2
+            </div>
+            <h1 style={{
+              fontSize:"clamp(1.6rem,3.5vw,2.6rem)",
+              fontWeight:900, letterSpacing:-1,
+              color: T.text,
+              marginBottom:8,
+              animation:"fadeUp .6s ease both",
+            }}>
+              US TRAFFIC FORECAST
+            </h1>
+            <p style={{ color:T.textMuted, fontSize:12, letterSpacing:2, animation:"fadeIn 1s ease both" }}>
+              DEEP LEARNING PIPELINE · REAL-TIME PREDICTIVE INTELLIGENCE
+            </p>
           </div>
 
-          {/* ── Search Bar ── */}
-          <div style={{ position:"relative", marginBottom:"16px" }}>
-            <span style={{ position:"absolute", left:"14px", top:"50%", transform:"translateY(-50%)", fontSize:"15px", pointerEvents:"none", color:T.textMuted }}>🔍</span>
+          {/* ── Search bar ── */}
+          <div style={{ position:"relative", marginBottom:14 }}>
+            <span style={{
+              position:"absolute", left:16, top:"50%", transform:"translateY(-50%)",
+              fontSize:16, pointerEvents:"none", color:T.textMuted,
+            }}>🔍</span>
             <input
               value={searchQ}
               onChange={e => { setSearchQ(e.target.value); setShowDrop(true); }}
               onFocus={() => setShowDrop(true)}
-              onBlur={() => setTimeout(() => setShowDrop(false), 200)}
-              placeholder="Search corridors, interstates, urban nodes..."
+              onBlur={() => setTimeout(() => setShowDrop(false), 180)}
+              placeholder="Search corridors, interstates, cities..."
               style={{
-                width:"100%", padding:"12px 16px 12px 42px", background:T.surface, border:`1px solid ${T.border}`, borderRadius:"8px", color:T.text, fontSize: "14px", outline:"none", boxShadow:T.shadow, transition:"border-color .2s"
+                width:"100%", padding:"13px 16px 13px 46px",
+                background:T.surface, border:`1px solid ${T.border}`,
+                borderRadius:10, color:T.text,
+                fontSize:13, fontFamily:"inherit", outline:"none",
+                boxShadow:T.shadow, transition:"border .2s, box-shadow .2s",
               }}
+              onMouseEnter={e => e.target.style.borderColor = T.accent}
+              onMouseLeave={e => { if (document.activeElement !== e.target) e.target.style.borderColor = T.border; }}
             />
 
             {showDrop && searchResults.length > 0 && (
               <div style={{
-                position:"absolute", top:"calc(100% + 4px)", left:0, right:0, zIndex:9999, background:T.surface, border:`1px solid ${T.border}`, borderRadius:"8px", overflow:"hidden", boxShadow:T.shadowHover,
+                position:"absolute", top:"calc(100% + 6px)", left:0, right:0, zIndex:9000,
+                background:T.surface, border:`1px solid ${T.border}`,
+                borderRadius:10, overflow:"hidden", boxShadow:T.shadow,
+                animation:"fadeUp .15s ease",
               }}>
                 {searchResults.map((c,i) => (
                   <div
@@ -316,26 +343,38 @@ export default function App() {
                     onMouseLeave={() => setHovDrop(null)}
                     onMouseDown={() => handleSearchPick(c)}
                     style={{
-                      padding:"12px 16px", cursor:"pointer", fontSize:"13px", display:"flex", justifyContent:"space-between", alignItems:"center", background: hovDrop===i ? T.badgeAccent : "transparent", color: hovDrop===i ? T.accent : T.text, borderBottom:`1px solid ${T.border}`
+                      padding:"11px 18px",
+                      cursor:"pointer",
+                      fontSize:12,
+                      display:"flex", justifyContent:"space-between", alignItems:"center",
+                      background: hovDrop===i ? T.badgeAccent : "transparent",
+                      color: hovDrop===i ? T.accent : T.text,
+                      borderBottom:`1px solid ${T.border}`,
+                      transition:"background .12s, color .12s",
                     }}
                   >
-                    <span style={{ fontWeight: "500" }}>{c.name}</span>
-                    <span style={{ fontWeight:"700", color:T.accent, fontSize:"11px" }}>{c.state}</span>
+                    <span>{c.name}</span>
+                    <span style={{ fontWeight:700, color:T.accent, fontSize:11, letterSpacing:1 }}>{c.state}</span>
                   </div>
                 ))}
               </div>
             )}
           </div>
 
-          {/* ── Quick Chips ── */}
-          <div style={{ display:"flex", flexWrap:"wrap", gap:"8px", marginBottom:"24px" }}>
+          {/* ── Quick chips ── */}
+          <div style={{ display:"flex", flexWrap:"wrap", gap:8, marginBottom:18 }}>
             {US_CORRIDORS.map((c,i) => (
               <button
                 key={i}
                 className="chip"
                 onClick={() => selectLocation(c.lat, c.lng)}
                 style={{
-                  padding:"6px 12px", borderRadius:"6px", cursor:"pointer", fontSize:"12px", fontWeight:"500", transition:"all .2s ease",
+                  padding:"6px 15px", borderRadius:20,
+                  border:`1px solid ${T.border}`,
+                  background:"transparent",
+                  color:T.textMuted, cursor:"pointer",
+                  fontSize:11, fontFamily:"inherit", letterSpacing:.5,
+                  transition:"all .2s ease",
                 }}
               >
                 {c.state} · {c.name.split("—")[0].trim()}
@@ -343,183 +382,374 @@ export default function App() {
             ))}
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: data ? "1fr 1fr" : "1fr", gap: "24px", alignItems: "start" }}>
-            
-            {/* ── Map ── */}
+          {/* ── Map ── */}
+          <div style={{
+            width:"100%",
+            height:"56vh", minHeight:340,
+            borderRadius:14, overflow:"hidden",
+            border:`1.5px solid ${T.border}`,
+            boxShadow:T.shadow,
+            marginBottom:20,
+            position:"relative",
+          }}>
+            <MapContainer
+              center={USA_CENTER}
+              zoom={4}
+              minZoom={4}
+              maxZoom={16}
+              maxBounds={USA_BOUNDS}
+              maxBoundsViscosity={1.0}
+              style={{ width:"100%", height:"100%" }}
+            >
+              <TileLayer url={tileUrl} attribution={tileAttr} />
+              <BoundaryEnforcer />
+              <FlyToLocation target={mapTarget} />
+              <MapClickHandler onLocationSelect={handleMapClick} />
+
+              {/* USA border highlight */}
+              <Rectangle
+                bounds={USA_BOUNDS}
+                pathOptions={{
+                  color: "#e53e3e",
+                  weight: 2.5,
+                  fill: false,
+                  dashArray: "7 5",
+                  opacity: 0.75,
+                }}
+              />
+
+              {markerPos && (
+                <Marker position={markerPos}>
+                  <Popup>
+                    <div style={{ fontFamily:"monospace", fontSize:12 }}>
+                      <b>📍 Analyzed Point</b><br/>
+                      Lat: {markerPos.lat.toFixed(4)}<br/>
+                      Lng: {markerPos.lng.toFixed(4)}
+                    </div>
+                  </Popup>
+                </Marker>
+              )}
+            </MapContainer>
+
+            {/* Map overlays */}
             <div style={{
-              height:"62vh", minHeight:"460px", borderRadius:"12px", overflow:"hidden", border:`1px solid ${T.border}`, boxShadow:T.shadow, position:"relative",
+              position:"absolute", bottom:12, left:12, zIndex:1000,
+              background: dark ? "rgba(10,15,26,0.82)" : "rgba(255,255,255,0.88)",
+              backdropFilter:"blur(8px)",
+              border:`1px solid ${T.border}`, borderRadius:8,
+              padding:"5px 12px", fontSize:10, color:T.textMuted, letterSpacing:1,
             }}>
-              <MapContainer
-                key={tileUrl}
-                center={USA_CENTER}
-                zoom={4}
-                minZoom={4}
-                maxZoom={16}
-                maxBounds={USA_BOUNDS}
-                maxBoundsViscosity={1.0}
-                style={{ width:"100%", height:"100%" }}
-              >
-                <TileLayer url={tileUrl} attribution={tileAttr} />
-                <BoundaryEnforcer />
-                <FlyToLocation target={mapTarget} />
-                <MapClickHandler onLocationSelect={handleMapClick} />
-
-                <Rectangle bounds={USA_BOUNDS} pathOptions={{ color: "#ef4444", weight: 1.5, fill: false, dashArray: "5 5", opacity: 0.6 }} />
-
-                {markerPos && (
-                  <Marker position={markerPos}>
-                    <Popup>
-                      <div style={{ fontSize:"12px", color: "#0f172a" }}>
-                        <strong>Selected Node</strong><br/>
-                        Lat: {markerPos.lat.toFixed(4)}<br/>
-                        Lng: {markerPos.lng.toFixed(4)}
-                      </div>
-                    </Popup>
-                  </Marker>
-                )}
-              </MapContainer>
-
-              <div style={{ position:"absolute", bottom:12, left:12, zIndex:1000, background: T.surface, border:`1px solid ${T.border}`, borderRadius:"6px", padding:"4px 8px", fontSize:"10px", color:T.textMuted, fontWeight:"600" }}>
-                🔒 GEOGRAPHIC RANGE BOUND TO USA
-              </div>
+              ⚠ RESTRICTED TO USA BOUNDS
             </div>
-
-            {/* ── Dashboard Cards ── */}
-            {data && !loading && (
-              <div style={{ animation:"fadeUp .4s ease both", display: "flex", flexDirection: "column", gap: "20px" }}>
-                <div style={{ display:"grid", gridTemplateColumns:"repeat(2, 1fr)", gap:"12px" }}>
-                  
-                  {/* Status */}
-                  <div className="card" style={{ borderRadius:"8px", padding:"16px", display: "flex", flexDirection: "column", justifyContent: "space-between", background: isCon ? T.redBg : T.greenBg, border: `1px solid ${isCon ? T.redText : T.greenText}30` }}>
-                    <div style={{ fontSize:"11px", fontWeight:"700", color:T.textMuted, letterSpacing:"0.5px", textTransform:"uppercase" }}>LIVE STATUS</div>
-                    <div style={{ fontSize:"18px", fontWeight:"800", margin: "8px 0", color: isCon ? T.redText : T.greenText, textAlign: "center" }}>
-                      {isCon ? "🔴 HIGH CONGESTION" : "🟢 TRAFFIC CLEAR"}
-                    </div>
-                    <div style={{ fontSize:"11px", color:T.textMuted }}>AI Inference · Now</div>
-                  </div>
-
-                  {/* Score - strictly bounds to live variable now */}
-                  <div className="card" style={{ borderRadius:"8px", padding:"16px" }}>
-                    <div style={{ fontSize:"11px", fontWeight:"700", color:T.textMuted, letterSpacing:"0.5px", textTransform:"uppercase" }}>LIVE CONGESTION SCORE</div>
-                    <div style={{ fontSize:"32px", fontWeight:"900", color:T.accent, lineHeight:"1", margin: "6px 0" }}>
-                      {activeCongestionScore}<span style={{ fontSize:"14px", color:T.textMuted, fontWeight:"500" }}> /100</span>
-                    </div>
-                    <div style={{ height:"6px", background:T.border, borderRadius:"3px", overflow:"hidden", marginTop: "12px" }}>
-                      <div style={{ height:"100%", borderRadius:"3px", width:`${activeCongestionScore}%`, background:`linear-gradient(90deg, ${T.accent}, ${T.accent2})`, transition:"width 0.8s cubic-bezier(0.4, 0, 0.2, 1)" }}/>
-                    </div>
-                  </div>
-
-                  {/* Temp */}
-                  <div className="card" style={{ borderRadius:"8px", padding:"16px" }}>
-                    <div style={{ fontSize:"11px", fontWeight:"700", color:T.textMuted, letterSpacing:"0.5px", textTransform:"uppercase" }}>WEATHER INPUT</div>
-                    <div style={{ fontSize:"32px", fontWeight:"900", color:T.accent2, margin: "6px 0" }}>{displayTemp}°C</div>
-                    <div style={{ fontSize:"11px", color:T.textMuted }}>Live weather vector injected</div>
-                  </div>
-
-                  {/* Peak */}
-                  <div className="card" style={{ borderRadius:"8px", padding:"16px" }}>
-                    <div style={{ fontSize:"11px", fontWeight:"700", color:T.textMuted, letterSpacing:"0.5px", textTransform:"uppercase" }}>24H CRITICAL PEAK</div>
-                    <div style={{ fontSize:"32px", fontWeight:"900", margin: "6px 0", color: maxRisk>=70 ? T.redText : maxRisk>=40 ? T.accent2 : T.greenText }}>{maxRisk}%</div>
-                    <div style={{ fontSize:"11px", color:T.textMuted }}>Projected at: <strong style={{color: T.text}}>{peakHour}</strong></div>
-                  </div>
-
-                  {/* Atmospheric - WIND COMPLETELY REMOVED, HUMIDITY CENTERED */}
-                  <div className="card" style={{ borderRadius:"8px", padding:"16px", display: "flex", flexDirection: "column", justifyContent: "space-between", gridColumn: "span 2" }}>
-                    <div style={{ fontSize:"11px", fontWeight:"700", color:T.textMuted, letterSpacing:"0.5px", textTransform:"uppercase" }}>ATMOSPHERIC HUMIDITY</div>
-                    <div style={{ fontSize:"32px", fontWeight:"900", color:T.accent2, margin: "6px 0" }}>
-                      {humidity}<span style={{ fontSize:"16px", color:T.textMuted, fontWeight:"500" }}>%</span>
-                    </div>
-                    <div style={{ fontSize:"11px", color:T.textMuted }}>Current relative humidity</div>
-                  </div>
-
-                </div>
-
-                {/* Secondary Bar */}
-                <div className="card" style={{ borderRadius:"8px", padding:"14px", display: "flex", justifyContent: "space-between", alignItems: "center", background: T.surfaceAlt }}>
-                  <div style={{ display:"flex", gap:"32px" }}>
-                    <div>
-                      <div style={{ fontSize:"10px", fontWeight:"700", color:T.textMuted }}>24H MEAN AVG RISK</div>
-                      <div style={{ fontSize:"16px", fontWeight:"800", color:T.textMuted }}>{avgRisk}%</div>
-                    </div>
-                  </div>
-                  
-                  <button onClick={() => setShowForecast(f => !f)} style={{ padding:"8px 14px", background:T.surface, border:`1px solid ${T.border}`, borderRadius:"6px", color:T.accent, fontSize:"12px", fontWeight:"700", cursor:"pointer", boxShadow: T.shadow }}>
-                    {showForecast ? "Hide Analysis" : "Show 24H Trend"}
-                  </button>
-                </div>
-
+            {markerPos && (
+              <div style={{
+                position:"absolute", bottom:12, right:12, zIndex:1000,
+                background: dark ? "rgba(10,15,26,0.82)" : "rgba(255,255,255,0.88)",
+                backdropFilter:"blur(8px)",
+                border:`1px solid ${T.accent}50`, borderRadius:8,
+                padding:"5px 12px", fontSize:10, color:T.accent,
+                fontWeight:700, letterSpacing:1,
+              }}>
+                {markerPos.lat.toFixed(3)}°N · {Math.abs(markerPos.lng).toFixed(3)}°W
               </div>
             )}
           </div>
 
+          {/* ── Loader ── */}
           {loading && (
-            <div style={{ textAlign:"center", padding:"60px 0", animation: "fadeIn 0.3s ease" }}>
-              <div style={{ width:36, height:36, borderRadius:"50%", border:`3px solid ${T.border}`, borderTop:`3px solid ${T.accent}`, display:"inline-block", animation:"spin .6s linear infinite", marginBottom:14 }}/>
-              <div style={{ color:T.accent, fontSize:"13px", fontWeight:"700", letterSpacing:"0.5px", animation:"scanPulse 1.2s infinite" }}>COMPUTING DEEP GRAPH PIPELINE...</div>
+            <div style={{ textAlign:"center", padding:"44px 0" }}>
+              <div style={{
+                width:44, height:44, borderRadius:"50%",
+                border:`3px solid ${T.border}`,
+                borderTop:`3px solid ${T.accent}`,
+                display:"inline-block",
+                animation:"spin .75s linear infinite",
+                marginBottom:16,
+              }}/>
+              <div style={{ color:T.accent, fontSize:12, letterSpacing:2, animation:"scanPulse 1.4s ease infinite" }}>
+                QUERYING DEEP LEARNING MODEL...
+              </div>
+              <div style={{ color:T.textMuted, fontSize:10, marginTop:6, letterSpacing:1 }}>
+                INGESTING WEATHER · COMPUTING RISK VECTORS · FORECASTING 24H
+              </div>
             </div>
           )}
 
-          {!data && !loading && (
-            <div style={{ textAlign:"center", padding:"40px 0", color:T.textMuted, border: `1px dashed ${T.border}`, borderRadius: "12px", marginTop: "24px" }}>
-              <div style={{ fontSize:"32px", marginBottom:"8px" }}>📡</div>
-              <div style={{ fontSize:"13px", fontWeight:"500", letterSpacing: "0.2px" }}>Pipeline Standby. Click the map or select a corridor to compute.</div>
-            </div>
-          )}
+          {/* ── Dashboard ── */}
+          {data && !loading && (
+            <div style={{ animation:"fadeUp .5s ease both" }}>
 
-          {/* ── Chart ── */}
-          {data && !loading && showForecast && (
-            <div style={{
-              background:T.surface, border:`1px solid ${T.border}`, borderRadius:"12px", padding:"24px", boxShadow:T.shadow, marginTop: "24px", animation:"fadeUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) both", overflow: "hidden"
-            }}>
-              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"20px", flexWrap:"wrap", gap:"12px" }}>
-                <div>
-                  <h3 style={{ fontSize:"16px", fontWeight:"800", letterSpacing: "-0.2px" }}>Neural Congestion Vector Forecast</h3>
-                  <div style={{ fontSize:"11px", color:T.textMuted, marginTop:"2px" }}>{markerPos?.lat.toFixed(4)}°N , {Math.abs(markerPos?.lng || 0).toFixed(4)}°W</div>
+              {/* Metric cards */}
+              <div style={{
+                display:"grid",
+                gridTemplateColumns:"repeat(auto-fit,minmax(190px,1fr))",
+                gap:14, marginBottom:18,
+              }}>
+                {/* Status */}
+                <div className="card" style={{
+                  background: isCon ? T.redBg : T.greenBg,
+                  border:`1px solid ${isCon ? T.redText : T.greenText}30`,
+                  borderRadius:12, padding:"18px 20px",
+                  boxShadow:T.shadow, transition:"all .2s",
+                }}>
+                  <div style={{ fontSize:9, letterSpacing:2, color:T.textMuted, marginBottom:8, textTransform:"uppercase" }}>
+                    LIVE STATUS
+                  </div>
+                  <div style={{
+                    fontSize:13, fontWeight:800, letterSpacing:1,
+                    color: isCon ? T.redText : T.greenText,
+                  }}>
+                    {isCon ? "🔴 HIGH CONGESTION" : "🟢 TRAFFIC CLEAR"}
+                  </div>
+                  <div style={{ fontSize:10, color:T.textMuted, marginTop:5, letterSpacing:1 }}>AI Inference · Now</div>
                 </div>
-                <div style={{ display:"flex", background: T.surfaceAlt, padding: "4px", borderRadius: "8px", gap:"4px" }}>
-                  {["area","line"].map(m => (
-                    <button key={m} onClick={() => setChartMode(m)} style={{ padding:"6px 12px", borderRadius:"6px", border:"none", background: chartMode===m ? T.surface : "transparent", color: chartMode===m ? T.accent : T.textMuted, cursor:"pointer", fontSize:"11px", fontWeight:"700", boxShadow: chartMode===m ? T.shadow : "none", transition: "all 0.2s" }}>
-                      {m.toUpperCase()}
-                    </button>
+
+                {/* Congestion score */}
+                <div className="card" style={{
+                  background:T.surface, border:`1px solid ${T.border}`,
+                  borderRadius:12, padding:"18px 20px",
+                  boxShadow:T.shadow, transition:"all .2s",
+                }}>
+                  <div style={{ fontSize:9, letterSpacing:2, color:T.textMuted, marginBottom:8, textTransform:"uppercase" }}>
+                    CONGESTION SCORE
+                  </div>
+                  <div style={{ fontSize:28, fontWeight:900, color:T.accent, lineHeight:1, marginBottom:10 }}>
+                    {data.current_prediction.congestion_score}
+                    <span style={{ fontSize:13, color:T.textMuted, fontWeight:400 }}>/100</span>
+                  </div>
+                  <div style={{
+                    height:5, background:T.border, borderRadius:3, overflow:"hidden",
+                  }}>
+                    <div style={{
+                      height:"100%", borderRadius:3,
+                      width:`${data.current_prediction.congestion_score}%`,
+                      background:`linear-gradient(90deg,${T.accent},${T.accent2})`,
+                      transition:"width 1s ease",
+                      animation:"barGrow 1s ease",
+                    }}/>
+                  </div>
+                </div>
+
+                {/* Temp */}
+                <div className="card" style={{
+                  background:T.surface, border:`1px solid ${T.border}`,
+                  borderRadius:12, padding:"18px 20px",
+                  boxShadow:T.shadow, transition:"all .2s",
+                }}>
+                  <div style={{ fontSize:9, letterSpacing:2, color:T.textMuted, marginBottom:8, textTransform:"uppercase" }}>
+                    WEATHER INPUT
+                  </div>
+                  <div style={{ fontSize:28, fontWeight:900, color:T.accent2, lineHeight:1, marginBottom:4 }}>
+                    {data.current_prediction.current_temp}°
+                    <span style={{ fontSize:13, color:T.textMuted, fontWeight:400 }}>C</span>
+                  </div>
+                  <div style={{ fontSize:10, color:T.textMuted, letterSpacing:1 }}>Live weather vector injected</div>
+                </div>
+
+                {/* Peak risk */}
+                <div className="card" style={{
+                  background:T.surface, border:`1px solid ${T.border}`,
+                  borderRadius:12, padding:"18px 20px",
+                  boxShadow:T.shadow, transition:"all .2s",
+                }}>
+                  <div style={{ fontSize:9, letterSpacing:2, color:T.textMuted, marginBottom:8, textTransform:"uppercase" }}>
+                    24H PEAK RISK
+                  </div>
+                  <div style={{
+                    fontSize:28, fontWeight:900, lineHeight:1, marginBottom:4,
+                    color: maxRisk>=70 ? T.redText : maxRisk>=40 ? T.accent2 : T.greenText,
+                  }}>
+                    {maxRisk}%
+                  </div>
+                  <div style={{ fontSize:10, color:T.textMuted, letterSpacing:1 }}>at {peakHour}</div>
+                </div>
+
+                {/* Avg risk */}
+                <div className="card" style={{
+                  background:T.surface, border:`1px solid ${T.border}`,
+                  borderRadius:12, padding:"18px 20px",
+                  boxShadow:T.shadow, transition:"all .2s",
+                }}>
+                  <div style={{ fontSize:9, letterSpacing:2, color:T.textMuted, marginBottom:8, textTransform:"uppercase" }}>
+                    AVG DAILY RISK
+                  </div>
+                  <div style={{ fontSize:28, fontWeight:900, color:T.textMuted, lineHeight:1, marginBottom:4 }}>
+                    {avgRisk}%
+                  </div>
+                  <div style={{ fontSize:10, color:T.textMuted, letterSpacing:1 }}>rolling 24h mean</div>
+                </div>
+
+                {/* Atmos */}
+                <div className="card" style={{
+                  background:T.surface, border:`1px solid ${T.border}`,
+                  borderRadius:12, padding:"18px 20px",
+                  boxShadow:T.shadow, transition:"all .2s",
+                }}>
+                  <div style={{ fontSize:9, letterSpacing:2, color:T.textMuted, marginBottom:8, textTransform:"uppercase" }}>
+                    ATMOSPHERIC
+                  </div>
+                  <div style={{ display:"flex", gap:20 }}>
+                    <div>
+                      <div style={{ fontSize:22, fontWeight:900, color:T.accent2 }}>
+                        {data.current_prediction.humidity}
+                        <span style={{ fontSize:10, color:T.textMuted, fontWeight:400 }}>%</span>
+                      </div>
+                      <div style={{ fontSize:9, color:T.textMuted, letterSpacing:1.5 }}>HUMIDITY</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Forecast toggle button */}
+              <button
+                className="forecast-btn"
+                onClick={() => setShowForecast(f => !f)}
+                style={{
+                  width:"100%", padding:"14px",
+                  background:"transparent",
+                  border:`1.5px solid ${T.accent}40`,
+                  borderRadius:12, color:T.accent,
+                  fontSize:12, fontWeight:700, letterSpacing:2,
+                  cursor:"pointer", fontFamily:"inherit",
+                  display:"flex", alignItems:"center", justifyContent:"center", gap:10,
+                  marginBottom:14, transition:"all .25s",
+                }}
+              >
+                <span style={{ fontSize:18 }}>📡</span>
+                {showForecast ? "▲ HIDE 24H FORECAST" : "▼ SHOW 24H FORECAST ENGINE"}
+              </button>
+
+              {/* Chart panel */}
+              <div style={{
+                background:T.surface, border:`1px solid ${T.border}`,
+                borderRadius:14, padding:"22px 24px",
+                boxShadow:T.shadow,
+                overflow:"hidden",
+                maxHeight: showForecast ? 600 : 0,
+                opacity: showForecast ? 1 : 0,
+                transition:"max-height .45s ease, opacity .35s ease, padding .35s ease",
+                paddingTop: showForecast ? 22 : 0,
+                paddingBottom: showForecast ? 22 : 0,
+              }}>
+                {/* Chart header */}
+                <div style={{
+                  display:"flex", justifyContent:"space-between", alignItems:"center",
+                  marginBottom:18, flexWrap:"wrap", gap:10,
+                }}>
+                  <div>
+                    <div style={{ fontSize:12, fontWeight:700, color:T.text, letterSpacing:1 }}>
+                      🔮 NEXT 24-HOUR CONGESTION RISK ENGINE
+                    </div>
+                    {markerPos && (
+                      <div style={{ fontSize:10, color:T.textMuted, marginTop:3, letterSpacing:1 }}>
+                        {markerPos.lat.toFixed(3)}°N · {Math.abs(markerPos.lng).toFixed(3)}°W
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display:"flex", gap:6 }}>
+                    {["area","line"].map(m => (
+                      <button key={m} onClick={() => setChartMode(m)} style={{
+                        padding:"5px 14px", borderRadius:20,
+                        border:`1px solid ${chartMode===m ? T.accent : T.border}`,
+                        background: chartMode===m ? T.badgeAccent : "transparent",
+                        color: chartMode===m ? T.accent : T.textMuted,
+                        cursor:"pointer", fontSize:10, letterSpacing:1.5,
+                        fontFamily:"inherit", transition:"all .2s",
+                      }}>
+                        {m.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Chart */}
+                <div style={{ height:300, width:"100%" }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    {chartMode === "area" ? (
+                      <AreaChart data={data.forecast_24h} margin={{ top:8, right:8, left:-24, bottom:0 }}>
+                        <defs>
+                          <linearGradient id="grad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%"  stopColor={T.chartLine} stopOpacity={0.22}/>
+                            <stop offset="95%" stopColor={T.chartLine} stopOpacity={0.01}/>
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke={dark?"rgba(255,255,255,0.05)":"rgba(0,0,0,0.06)"} />
+                        <XAxis dataKey="time" stroke={T.textMuted} tick={{ fill:T.textMuted, fontSize:9 }} />
+                        <YAxis domain={[0,100]} stroke={T.textMuted} tick={{ fill:T.textMuted, fontSize:9 }} />
+                        <Tooltip content={<ChartTooltip T={T}/>} />
+                        <ReferenceLine y={70} stroke={T.redText}  strokeDasharray="5 3" strokeWidth={1.5}
+                          label={{ value:"HIGH",     fill:T.redText,  fontSize:8, position:"insideTopRight" }}/>
+                        <ReferenceLine y={40} stroke={T.accent2}  strokeDasharray="5 3" strokeWidth={1.5}
+                          label={{ value:"MODERATE", fill:T.accent2, fontSize:8, position:"insideTopRight" }}/>
+                        <Area type="monotone" dataKey="risk_percent"
+                          stroke={T.chartLine} strokeWidth={2.5}
+                          fill="url(#grad)" dot={false}
+                          activeDot={{ r:6, stroke:T.chartLine, strokeWidth:2, fill:T.surface }}
+                          animationDuration={1100}
+                        />
+                        <Brush dataKey="time" height={18} stroke={T.border} fill={T.surfaceAlt} travellerWidth={7}/>
+                      </AreaChart>
+                    ) : (
+                      <LineChart data={data.forecast_24h} margin={{ top:8, right:8, left:-24, bottom:0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={dark?"rgba(255,255,255,0.05)":"rgba(0,0,0,0.06)"} />
+                        <XAxis dataKey="time" stroke={T.textMuted} tick={{ fill:T.textMuted, fontSize:9 }} />
+                        <YAxis domain={[0,100]} stroke={T.textMuted} tick={{ fill:T.textMuted, fontSize:9 }} />
+                        <Tooltip content={<ChartTooltip T={T}/>} />
+                        <ReferenceLine y={70} stroke={T.redText}  strokeDasharray="5 3" strokeWidth={1.5}/>
+                        <ReferenceLine y={40} stroke={T.accent2}  strokeDasharray="5 3" strokeWidth={1.5}/>
+                        <Line type="monotone" dataKey="risk_percent"
+                          stroke={T.chartLine} strokeWidth={2.5}
+                          dot={{ r:3, fill:T.chartLine, strokeWidth:0 }}
+                          activeDot={{ r:7, stroke:T.surface, strokeWidth:2 }}
+                          animationDuration={1100}
+                        />
+                        <Brush dataKey="time" height={18} stroke={T.border} fill={T.surfaceAlt} travellerWidth={7}/>
+                      </LineChart>
+                    )}
+                  </ResponsiveContainer>
+                </div>
+
+                {/* Legend */}
+                <div style={{ display:"flex", gap:20, marginTop:14, flexWrap:"wrap" }}>
+                  {[
+                    { col:T.greenText, label:"LOW RISK",  range:"0–39%" },
+                    { col:T.accent2,   label:"MODERATE",  range:"40–69%" },
+                    { col:T.redText,   label:"HIGH RISK", range:"70–100%" },
+                  ].map(({col,label,range}) => (
+                    <div key={label} style={{ display:"flex", alignItems:"center", gap:7 }}>
+                      <div style={{ width:9, height:9, borderRadius:2, background:col }}/>
+                      <span style={{ fontSize:9, color:T.textMuted, letterSpacing:1.5 }}>{label}</span>
+                      <span style={{ fontSize:9, color:col, fontWeight:700 }}>{range}</span>
+                    </div>
                   ))}
                 </div>
               </div>
 
-              <div style={{ height:320, width:"100%" }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  {chartMode === "area" ? (
-                    <AreaChart data={data.forecast_24h} margin={{ top:10, right:10, left:-20, bottom:0 }}>
-                      <defs>
-                        <linearGradient id="layerGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%"  stopColor={T.chartLine} stopOpacity={0.25}/>
-                          <stop offset="95%" stopColor={T.chartLine} stopOpacity={0.00}/>
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" stroke={dark?"rgba(255,255,255,0.06)":"rgba(0,0,0,0.05)"} vertical={false} />
-                      <XAxis dataKey="time" stroke={T.textMuted} tick={{ fill:T.textMuted, fontSize:10 }} tickLine={false} />
-                      <YAxis domain={[0,100]} stroke={T.textMuted} tick={{ fill:T.textMuted, fontSize:10 }} tickLine={false} axisLine={false} />
-                      <Tooltip content={<ChartTooltip T={T}/>} />
-                      <ReferenceLine y={70} stroke={T.redText} strokeDasharray="4 4" strokeWidth={1} label={{ value:"CRITICAL", fill:T.redText, fontSize:9, position:"insideBottomRight", fontWeight: "700" }}/>
-                      <ReferenceLine y={40} stroke={T.accent2} strokeDasharray="4 4" strokeWidth={1} label={{ value:"ELEVATED", fill:T.accent2, fontSize:9, position:"insideBottomRight", fontWeight: "700" }}/>
-                      <Area type="monotone" dataKey="risk_percent" stroke={T.chartLine} strokeWidth={2.5} fill="url(#layerGrad)" dot={false} activeDot={{ r:6, stroke:T.chartLine, strokeWidth:2, fill:T.surface }} animationDuration={1000} />
-                      <Brush dataKey="time" height={20} stroke={T.border} fill={T.surfaceAlt} travellerWidth={6} />
-                    </AreaChart>
-                  ) : (
-                    <LineChart data={data.forecast_24h} margin={{ top:10, right:10, left:-20, bottom:0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke={dark?"rgba(255,255,255,0.06)":"rgba(0,0,0,0.05)"} vertical={false} />
-                      <XAxis dataKey="time" stroke={T.textMuted} tick={{ fill:T.textMuted, fontSize:10 }} tickLine={false} />
-                      <YAxis domain={[0,100]} stroke={T.textMuted} tick={{ fill:T.textMuted, fontSize:10 }} tickLine={false} axisLine={false} />
-                      <Tooltip content={<ChartTooltip T={T}/>} />
-                      <ReferenceLine y={70} stroke={T.redText} strokeDasharray="4 4" strokeWidth={1} />
-                      <ReferenceLine y={40} stroke={T.accent2} strokeDasharray="4 4" strokeWidth={1} />
-                      <Line type="monotone" dataKey="risk_percent" stroke={T.chartLine} strokeWidth={2.5} dot={{ r:0 }} activeDot={{ r:6, stroke:T.surface, strokeWidth:2, fill:T.chartLine }} animationDuration={1000} />
-                      <Brush dataKey="time" height={20} stroke={T.border} fill={T.surfaceAlt} travellerWidth={6} />
-                    </LineChart>
-                  )}
-                </ResponsiveContainer>
+            </div>
+          )}
+
+          {/* Empty state */}
+          {!data && !loading && (
+            <div style={{
+              textAlign:"center", padding:"50px 0",
+              color:T.textMuted, animation:"fadeIn .8s ease",
+            }}>
+              <div style={{ fontSize:48, marginBottom:14 }}>🗺️</div>
+              <div style={{ fontSize:12, letterSpacing:2 }}>
+                CLICK ON THE MAP OR SELECT A CORRIDOR TO BEGIN ANALYSIS
               </div>
             </div>
           )}
+
+          {/* Footer */}
+          <div style={{
+            textAlign:"center", marginTop:28,
+            paddingTop:16, borderTop:`1px solid ${T.border}`,
+          }}>
+            <span style={{ fontSize:9, color:T.textMuted, letterSpacing:2 }}>
+              ANALYSIS RESTRICTED TO US BOUNDS
+            </span>
+          </div>
 
         </div>
       </div>
