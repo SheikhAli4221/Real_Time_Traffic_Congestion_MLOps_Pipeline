@@ -70,8 +70,7 @@ def predict_traffic(location: LocationInput):
         weather_data = weather_res.json()
         weather_list = weather_data['list']
         
-        # 🔥 FIX 1: Timezone Correction (Bypassing UTC Server Drift)
-        # API response ke andar jo city timezone offset hai, use use karke real-time base align karenge
+        # Timezone Correction (Bypassing UTC Server Drift)
         api_offset = weather_data.get('city', {}).get('timezone', 0)
         base_time = datetime.utcnow() + timedelta(seconds=api_offset)
         
@@ -83,7 +82,6 @@ def predict_traffic(location: LocationInput):
             future_time = base_time + timedelta(hours=i)
             target_ts = future_time.timestamp()
             
-            # Sub-seconds matching algorithm for weather blocks
             closest = min(weather_list, key=lambda x: abs(x['dt'] - target_ts))
             parsed_hours.append((future_time, closest))
             
@@ -106,14 +104,13 @@ def predict_traffic(location: LocationInput):
             probs = model.predict_proba(input_matrix)
             risk_scores = [prob[1] * 100 for prob in probs]
 
-        # 🔥 FIX 2: Symmetric Backward Compatibility Keys Mapping Block
+        # Symmetric Backward Compatibility Keys Mapping Block
         forecast_24h = []
         for i in range(24):
             future_time, closest_weather = parsed_hours[i]
             risk = risk_scores[i]
             color = "RED" if risk >= 35.0 else "GREEN"
             
-            # We provide duplicate mirror keys so no legacy frontend layers ever throw undefined variables
             forecast_24h.append({
                 "time": future_time.strftime("%H:00"),
                 "risk_percent": round(risk, 1),
@@ -126,12 +123,19 @@ def predict_traffic(location: LocationInput):
             
         current_risk = risk_scores[0]
         current_color = "RED" if current_risk >= 35.0 else "GREEN"
+        current_weather_block = parsed_hours[0][1]
         
+        # 🔥 THE MASTER FIX: Flat Top-Level Weather Injection
+        # Hum response ke dono layers me temp aur status data bhej rahe hain 
+        # taake frontend ka component jahan se bhi read kare, data mil jaye!
         return {
             "current_prediction": {
                 "prediction_code": 1 if current_risk >= 35.0 else 0,
                 "status": f"High Risk ({current_risk:.1f}%)" if current_risk >= 35.0 else "Normal Flow",
-                "ui_color_code": current_color
+                "ui_color_code": current_color,
+                "temp": current_weather_block['main']['temp'],          # Legacy variable support
+                "current_temp": current_weather_block['main']['temp'],  # Extended variable support
+                "humidity": current_weather_block['main']['humidity']
             },
             "forecast_24h": forecast_24h
         }
