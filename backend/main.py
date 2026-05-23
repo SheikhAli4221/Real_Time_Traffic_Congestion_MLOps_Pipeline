@@ -98,22 +98,33 @@ def predict_traffic(location: LocationInput):
             probs = model.predict_proba(input_matrix)
             risk_scores = [prob[1] * 100 for prob in probs]
 
+        # === INFERENCE MATRIX PACKAGING BLOCK ===
         forecast_24h = []
         for i in range(24):
             risk = risk_scores[i]
             future_time = current_time + timedelta(hours=i)
-            closest = min(weather_list, key=lambda x: abs(x['dt'] - future_time.timestamp()))
+            target_ts = future_time.timestamp()
+            closest_weather = min(weather_list, key=lambda x: abs(x['dt'] - target_ts))
             
+            color = "RED" if risk >= 35.0 else "GREEN"
+            
+            # Dono keys shamil kardi hain (Purani bhi aur nayi bhi!) taake frontend crash na ho
             forecast_24h.append({
                 "time": future_time.strftime("%H:00"),
                 "risk_percent": round(risk, 1),
-                "ui_color_code": "RED" if risk >= 35.0 else "GREEN",
-                "status": "High Risk" if risk >= 35.0 else "Normal Flow",
-                "temp": closest['main']['temp']
+                "status": color,              # Purani structural key
+                "ui_color_code": color,        # Nayi dynamic key
+                "temp": closest_weather['main']['temp'],          # Purani key
+                "current_temp": closest_weather['main']['temp']   # Nayi key
             })
             
+        # Packaging payloads match for legacy frontend layers
         return {
-            "current_prediction": forecast_24h[0],
+            "current_prediction": {
+                "prediction_code": 1 if risk_scores[0] >= 35.0 else 0,
+                "status": f"High Risk ({risk_scores[0]:.1f}%)" if risk_scores[0] >= 35.0 else "Normal Flow",
+                "ui_color_code": "RED" if risk_scores[0] >= 35.0 else "GREEN"
+            },
             "forecast_24h": forecast_24h
         }
     except Exception as e:
