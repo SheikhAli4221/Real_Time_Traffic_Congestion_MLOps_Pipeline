@@ -5,4 +5,4 @@ joblib
 pandas
 requests
 python-dotenv
-scikit-learn
+scikit-learn==1.5.1
