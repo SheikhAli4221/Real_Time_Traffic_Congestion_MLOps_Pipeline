@@ -5,15 +5,14 @@ import joblib
 import pandas as pd
 import requests
 import os
+import warnings
 from datetime import datetime, timedelta
-from dotenv import load_dotenv
 
-# Load env for local testing, cloud will use Secrets
-load_dotenv()
+# Warnings ko suppress karo taa ke version mismatch ke logs container console ko block na karein
+warnings.filterwarnings("ignore", category=UserWarning)
 
-app = FastAPI(title="Real-Time Traffic Prediction API (Dynamic 24-Hour Forecast)")
+app = FastAPI(title="Generic Automated Traffic MLOps API")
 
-# CORS is CRITICAL for GitHub Pages to talk to Hugging Face
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -22,18 +21,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Robust pathing for Cloud Deployment
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, "traffic_rf_model.pkl")
+MODEL_PATH = "traffic_rf_model.pkl" # Is pkl file mein aap koi bhi model push kar sakte ho!
+model = None
 
 try:
-    model = joblib.load(MODEL_PATH)
-    print(f"✅ Champion Model loaded from {MODEL_PATH}")
+    if os.path.exists(MODEL_PATH):
+        model = joblib.load(MODEL_PATH)
+        print("✅ Champion Model Loaded Successfully into Runtime Matrix!")
+    else:
+        print("⚠️ Model artifact missing at root, waiting for deployment sync.")
 except Exception as e:
-    print(f"❌ Model Load Error: {e}")
+    print(f"❌ Critical Model Load Error: {e}")
     model = None
 
-# FETCH KEY FROM SECRETS (Never hardcode!)
 OPENWEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
 
 class LocationInput(BaseModel):
@@ -42,49 +42,83 @@ class LocationInput(BaseModel):
 
 @app.get("/")
 def health_check():
-    return {"status": "Active", "message": "API is Running!"}
+    return {
+        "status": "Active", 
+        "model_loaded": True if model else False,
+        "message": "Generic Automation Engine is running!"
+    }
 
 @app.post("/predict")
 def predict_traffic(location: LocationInput):
+    global model
     if not model:
-        raise HTTPException(status_code=500, detail="Model missing.")
-    
-    # 1. Fetch Weather Data (Sirf ek baar API call)
-    forecast_url = f"https://api.openweathermap.org/data/2.5/forecast?lat={location.lat}&lon={location.lng}&appid={OPENWEATHER_API_KEY}&units=metric"
-    weather_res = requests.get(forecast_url)
-    if weather_res.status_code != 200:
-        raise HTTPException(status_code=400, detail="Weather API failed")
-    
-    weather_list = weather_res.json()['list']
-    current_time = datetime.now()
-    
-    # 2. Features ki list banao (No DataFrame inside loop)
-    features_list = []
-    for i in range(24):
-        future_time = current_time + timedelta(hours=i)
-        closest = min(weather_list, key=lambda x: abs(x['dt'] - future_time.timestamp()))
-        
-        features_list.append({
-            'hour': future_time.hour,
-            'is_weekend': 1 if future_time.weekday() >= 5 else 0,
-            'is_rush_hour': 1 if (17 <= future_time.hour <= 19) or (7 <= future_time.hour <= 9) else 0,
-            'humidity': closest['main']['humidity'],
-            'visibility': closest.get('visibility', 10000),
-            'temperature_c': closest['main']['temp']
-        })
+        # Emergency reload backup agar file dynamic training pipeline se override hui ho
+        try:
+            model = joblib.load(MODEL_PATH)
+        except:
+            raise HTTPException(status_code=500, detail="Production Model Registry is empty or corrupt.")
+            
+    if not OPENWEATHER_API_KEY:
+        raise HTTPException(status_code=500, detail="Cloud Weather API Key Secret is missing.")
 
-    # 3. Ek baar DataFrame banao aur EK BAAR prediction lo
-    input_df = pd.DataFrame(features_list)
-    probs = model.predict_proba(input_df) # Batch prediction (Bahut fast!)
-    
-    # 4. Result format karo
-    forecast_24h = []
-    for i in range(24):
-        risk = probs[i][1] * 100
-        forecast_24h.append({
-            "time": (current_time + timedelta(hours=i)).strftime("%H:00"),
-            "risk_percent": round(risk, 1),
-            "status": "RED" if risk >= 35.0 else "GREEN"
-        })
+    try:
+        forecast_url = f"https://api.openweathermap.org/data/2.5/forecast?lat={location.lat}&lon={location.lng}&appid={OPENWEATHER_API_KEY}&units=metric"
+        weather_res = requests.get(forecast_url)
+        if weather_res.status_code != 200:
+            raise Exception("Weather API Gatekeeper failed to respond.")
+            
+        weather_list = weather_res.json()['list']
+        current_time = datetime.now()
         
-    return {"current_prediction": forecast_24h[0], "forecast_24h": forecast_24h}
+        # Exact raw features format array taiyar karo
+        feature_columns = ['hour', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c']
+        features_list = []
+        
+        for i in range(24):
+            future_time = current_time + timedelta(hours=i)
+            closest = min(weather_list, key=lambda x: abs(x['dt'] - future_time.timestamp()))
+            
+            features_list.append([
+                int(future_time.hour),
+                int(1 if future_time.weekday() >= 5 else 0),
+                int(1 if (17 <= future_time.hour <= 19) or (7 <= future_time.hour <= 9) else 0),
+                float(closest['main']['humidity']),
+                float(closest.get('visibility', 10000)),
+                float(closest['main']['temp'])
+            ])
+
+        # Feature names validation bypass: Direct NumPy Matrix arrays pass karo scikit-learn ko
+        # Is se 'monotonic_cst' ya feature names mismatch ka kachra hamesha ke liye khatam!
+        input_matrix = pd.DataFrame(features_list, columns=feature_columns).values
+        
+        # Fallback Predict Mechanism (Logistic Regression, KNN, Tree sab ke liye functional)
+        try:
+            probs = model.predict_proba(input_matrix)
+            risk_scores = [prob[1] * 100 for prob in probs]
+        except AttributeError:
+            # Agar koi aisa model ho jo predict_proba support na kare (e.g. SVM standard)
+            preds = model.predict(input_matrix)
+            risk_scores = [float(pred * 100) for pred in preds]
+        except Exception as mix_e:
+            raise Exception(f"Model Execution Phase Failure: {str(mix_e)}")
+        
+        forecast_24h = []
+        for i in range(24):
+            risk = risk_scores[i]
+            future_time = current_time + timedelta(hours=i)
+            closest = min(weather_list, key=lambda x: abs(x['dt'] - future_time.timestamp()))
+            
+            forecast_24h.append({
+                "time": future_time.strftime("%H:00"),
+                "risk_percent": round(risk, 1),
+                "ui_color_code": "RED" if risk >= 35.0 else "GREEN",
+                "status": "High Risk" if risk >= 35.0 else "Normal Flow",
+                "current_temp": closest['main']['temp']
+            })
+            
+        return {
+            "current_prediction": forecast_24h[0],
+            "forecast_24h": forecast_24h
+        }
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
