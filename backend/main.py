@@ -130,6 +130,7 @@ def predict_traffic(location: LocationInput):
         # taake frontend ka component jahan se bhi read kare, data mil jaye!
         return {
             "current_prediction": {
+                "current_risk": current_risk,
                 "prediction_code": 1 if current_risk >= 35.0 else 0,
                 "status": f"High Risk ({current_risk:.1f}%)" if current_risk >= 35.0 else "Normal Flow",
                 "ui_color_code": current_color,

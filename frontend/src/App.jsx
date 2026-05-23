@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap, Rectangle } from "react-leaflet";
 import axios from "axios";
 import {
@@ -41,7 +41,6 @@ const US_CORRIDORS = [
 // ── Theme tokens ─────────────────────────────────────────────────────────────
 const LIGHT = {
   bg:           "#f8fafc",
-  bgInner:      "#ffffff",
   surface:      "#ffffff",
   surfaceAlt:   "#f1f5f9",
   border:       "#e2e8f0",
@@ -61,7 +60,6 @@ const LIGHT = {
 };
 const DARK = {
   bg:           "#0f172a",
-  bgInner:      "#1e293b",
   surface:      "#1e293b",
   surfaceAlt:   "#0f172a",
   border:       "#334155",
@@ -103,7 +101,7 @@ const FlyToLocation = ({ target }) => {
   return null;
 };
 
-// ── Mock data ─────────────────────────────────────────────────────────────────
+// ── Mock data (Wind completely removed) ───────────────────────────────────────
 const generateMock = (lat, lng) => {
   const seed  = Math.abs(Math.sin(lat * 7.3 + lng * 3.1) * 100) % 100;
   const isCon = seed > 48;
@@ -116,11 +114,11 @@ const generateMock = (lat, lng) => {
   });
   return {
     current_prediction: {
-      status:           isCon ? "HIGH CONGESTION" : "TRAFFIC CLEAR",
+      status:           isCon ? `High Risk (${Math.round(seed)}%)` : "Normal Flow",
+      prediction_code:  isCon ? 1 : 0,
       ui_color_code:    isCon ? "RED" : "GREEN",
       current_temp:     temp,
-      congestion_score: Math.round(seed),
-      wind_speed:       Math.round(6 + Math.random() * 28),
+      current_risk:     Math.round(seed), // Now strictly mimicking what the Python backend should send
       humidity:         Math.round(38 + Math.random() * 44),
     },
     forecast_24h: forecast,
@@ -147,14 +145,14 @@ const ChartTooltip = ({ active, payload, label, T }) => {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 export default function App() {
-  const [dark,          setDark]          = useState(false); // Changed to Light default based on your screenshots
+  const [dark,          setDark]          = useState(false);
   const [data,          setData]          = useState(null);
   const [loading,       setLoading]       = useState(false);
   const [markerPos,     setMarkerPos]     = useState(null);
   const [mapTarget,     setMapTarget]     = useState(null);
   const [searchQ,       setSearchQ]       = useState("");
   const [searchResults, setSearchResults] = useState([]);
-  const [showDrop,       setShowDrop]      = useState(false);
+  const [showDrop,      setShowDrop]      = useState(false);
   const [showForecast,  setShowForecast]  = useState(true);
   const [chartMode,     setChartMode]     = useState("area");
   const [animIn,        setAnimIn]        = useState(false);
@@ -209,7 +207,7 @@ export default function App() {
     setShowDrop(false);
   };
 
-  // ── Smart Data Extraction ───────────────────────────────────────────────────
+  // ── Smart Data Extraction (Wind logic deleted, Live Score optimized) ────────
   const maxRiskFloat = data ? Math.max(...data.forecast_24h.map(d => Number(d.risk_percent) || 0)) : 0;
   const maxRisk      = Math.round(maxRiskFloat);
   
@@ -222,20 +220,18 @@ export default function App() {
   const displayTemp = currentTemp !== undefined ? Number(currentTemp).toFixed(1) : "--";
   const humidity    = Math.round(Number(data?.current_prediction?.humidity || 0));
 
-  // The Fix for Wind: Explicitly show "--" if the backend is not sending it.
-  const rawWind = data?.current_prediction?.wind_speed ?? data?.current_prediction?.windSpeed;
-  const windSpeed = rawWind !== undefined ? Math.round(Number(rawWind)) : "--";
+  // Extract from string in case Python backend isn't updated yet, just as a safety net
+  let extractedStringRisk = 0;
+  const statusStr = data?.current_prediction?.status || "";
+  const match = statusStr.match(/([\d.]+)%/);
+  if (match) extractedStringRisk = parseFloat(match[1]);
 
-  // The Fix for Congestion Score & Status: Accurately sync it with the backend's logic
-  const rawScore = data?.current_prediction?.congestion_score 
-    ?? data?.current_prediction?.current_risk 
-    ?? (data?.forecast_24h?.length > 0 ? data.forecast_24h[0].risk_percent : 0);
+  // Priority: 1. Explicit current_risk (Python fix), 2. Regex string extraction, 3. Hard 0 (NO GRAPH FALLBACK)
+  const rawScore = data?.current_prediction?.current_risk ?? extractedStringRisk;
   const activeCongestionScore = Math.round(Number(rawScore) || 0);
 
-  // Status is now strictly based on the CURRENT score crossing your backend's 35% threshold, or the explicit prediction_code.
-  const isCon = data?.current_prediction?.prediction_code === 1 
-    || data?.current_prediction?.ui_color_code === "RED" 
-    || activeCongestionScore >= 35;
+  // Status is tightly bound to exact prediction logic
+  const isCon = data?.current_prediction?.prediction_code === 1 || activeCongestionScore >= 35;
 
   return (
     <>
@@ -402,9 +398,9 @@ export default function App() {
                     <div style={{ fontSize:"11px", color:T.textMuted }}>AI Inference · Now</div>
                   </div>
 
-                  {/* Score */}
+                  {/* Score - strictly bounds to live variable now */}
                   <div className="card" style={{ borderRadius:"8px", padding:"16px" }}>
-                    <div style={{ fontSize:"11px", fontWeight:"700", color:T.textMuted, letterSpacing:"0.5px", textTransform:"uppercase" }}>CONGESTION SCORE</div>
+                    <div style={{ fontSize:"11px", fontWeight:"700", color:T.textMuted, letterSpacing:"0.5px", textTransform:"uppercase" }}>LIVE CONGESTION SCORE</div>
                     <div style={{ fontSize:"32px", fontWeight:"900", color:T.accent, lineHeight:"1", margin: "6px 0" }}>
                       {activeCongestionScore}<span style={{ fontSize:"14px", color:T.textMuted, fontWeight:"500" }}> /100</span>
                     </div>
@@ -427,21 +423,22 @@ export default function App() {
                     <div style={{ fontSize:"11px", color:T.textMuted }}>Projected at: <strong style={{color: T.text}}>{peakHour}</strong></div>
                   </div>
 
+                  {/* Atmospheric - WIND COMPLETELY REMOVED, HUMIDITY CENTERED */}
+                  <div className="card" style={{ borderRadius:"8px", padding:"16px", display: "flex", flexDirection: "column", justifyContent: "space-between", gridColumn: "span 2" }}>
+                    <div style={{ fontSize:"11px", fontWeight:"700", color:T.textMuted, letterSpacing:"0.5px", textTransform:"uppercase" }}>ATMOSPHERIC HUMIDITY</div>
+                    <div style={{ fontSize:"32px", fontWeight:"900", color:T.accent2, margin: "6px 0" }}>
+                      {humidity}<span style={{ fontSize:"16px", color:T.textMuted, fontWeight:"500" }}>%</span>
+                    </div>
+                    <div style={{ fontSize:"11px", color:T.textMuted }}>Current relative humidity</div>
+                  </div>
+
                 </div>
 
                 {/* Secondary Bar */}
                 <div className="card" style={{ borderRadius:"8px", padding:"14px", display: "flex", justifyContent: "space-between", alignItems: "center", background: T.surfaceAlt }}>
-                  <div style={{ display:"flex", gap:"24px" }}>
+                  <div style={{ display:"flex", gap:"32px" }}>
                     <div>
-                      <div style={{ fontSize:"10px", fontWeight:"700", color:T.textMuted }}>WIND METRIC</div>
-                      <div style={{ fontSize:"16px", fontWeight:"800", color:T.text }}>{windSpeed} {windSpeed !== "--" && <span style={{ fontSize: "11px", fontWeight: "400" }}>km/h</span>}</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize:"10px", fontWeight:"700", color:T.textMuted }}>HUMIDITY</div>
-                      <div style={{ fontSize:"16px", fontWeight:"800", color:T.accent2 }}>{humidity}%</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize:"10px", fontWeight:"700", color:T.textMuted }}>24H MEAN AVG</div>
+                      <div style={{ fontSize:"10px", fontWeight:"700", color:T.textMuted }}>24H MEAN AVG RISK</div>
                       <div style={{ fontSize:"16px", fontWeight:"800", color:T.textMuted }}>{avgRisk}%</div>
                     </div>
                   </div>
