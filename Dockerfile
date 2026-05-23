@@ -1,16 +1,16 @@
-FROM python:3.9-slim
+FROM python:3.10-slim
 
 WORKDIR /code
 
-# System libraries aur base pip ko optimize karo
+# Dynamic environment optimization
 RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 
-# Requirements copy karke automated layer cache build karo
+# Explicit stable versions mapping block
 COPY ./backend/requirements.txt /code/requirements.txt
 RUN pip install --no-cache-dir -r /code/requirements.txt
 
-# Poora backend application code copy karo
+# Complete software workspace copy protocol
 COPY ./backend /code
 
 EXPOSE 7860

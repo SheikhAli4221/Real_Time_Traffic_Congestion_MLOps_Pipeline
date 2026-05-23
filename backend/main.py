@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
-app = FastAPI(title="Automated Continuous Inference System")
+app = FastAPI(title="Automated Model Registry Inference Node")
 
 app.add_middleware(
     CORSMiddleware,
@@ -24,23 +24,14 @@ app.add_middleware(
 MODEL_PATH = "traffic_rf_model.pkl"
 model = None
 
-def hot_patch_estimator(loaded_model):
-    """Dynamic structural adjustment layer to bypass scikit-learn version drift attributes"""
-    if loaded_model and hasattr(loaded_model, "estimators_"):
-        for estimator in loaded_model.estimators_:
-            if not hasattr(estimator, "monotonic_cst"):
-                estimator.monotonic_cst = None
-    return loaded_model
-
 try:
     if os.path.exists(MODEL_PATH):
         model = joblib.load(MODEL_PATH)
-        model = hot_patch_estimator(model)
-        print("✅ Production Model loaded and hot-patched successfully!")
+        print("✅ Production Model Layer Activated Successfully from Local Registry!")
     else:
-        print("⚠️ Waiting for automated training sync registry pipeline.")
+        print("⚠️ Registry Node is empty, awaiting GitHub CT Pipeline artifact push.")
 except Exception as e:
-    print(f"❌ Initialization Model Error: {e}")
+    print(f"❌ Critical Registry Loading Error: {e}")
     model = None
 
 OPENWEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
@@ -54,28 +45,28 @@ def health_check():
     return {
         "status": "Active",
         "model_loaded": True if model else False,
-        "environment": "Production-Docker"
+        "runtime_core": "FastAPI-Docker-Symmetric"
     }
 
 @app.post("/predict")
 def predict_traffic(location: LocationInput):
     global model
     
+    # Self-Healing pipeline reload switch
     if not model:
         try:
             model = joblib.load(MODEL_PATH)
-            model = hot_patch_estimator(model)
         except:
-            raise HTTPException(status_code=500, detail="Model Registry is offline.")
+            raise HTTPException(status_code=500, detail="Production Model Artifact Registry is corrupt or empty.")
             
     if not OPENWEATHER_API_KEY:
-        raise HTTPException(status_code=500, detail="Missing OpenWeather map credentials layer.")
+        raise HTTPException(status_code=500, detail="Cloud API Token Security Gateway block active.")
 
     try:
         forecast_url = f"https://api.openweathermap.org/data/2.5/forecast?lat={location.lat}&lon={location.lng}&appid={OPENWEATHER_API_KEY}&units=metric"
         weather_res = requests.get(forecast_url)
         if weather_res.status_code != 200:
-            raise Exception("Gateway communication link failed.")
+            raise Exception("Weather Telemetry endpoint refused handshake.")
             
         weather_list = weather_res.json()['list']
         current_time = datetime.now()
@@ -96,20 +87,16 @@ def predict_traffic(location: LocationInput):
                 float(closest['main']['temp'])
             ])
 
-        # Vectorized numpy arrays processing matrix injection
+        # Vectorized Numpy Matrix Bypass: Standardizing dataframe array blocks
         input_matrix = pd.DataFrame(features_list, columns=feature_columns).values
         
+        # Checking dynamic classifier properties
         if not hasattr(model, "predict_proba"):
             preds = model.predict(input_matrix)
             risk_scores = [float(pred * 100) for pred in preds]
         else:
-            try:
-                probs = model.predict_proba(input_matrix)
-                risk_scores = [prob[1] * 100 for prob in probs]
-            except AttributeError:
-                model = hot_patch_estimator(model)
-                probs = model.predict_proba(input_matrix)
-                risk_scores = [prob[1] * 100 for prob in probs]
+            probs = model.predict_proba(input_matrix)
+            risk_scores = [prob[1] * 100 for prob in probs]
 
         forecast_24h = []
         for i in range(24):
@@ -130,5 +117,5 @@ def predict_traffic(location: LocationInput):
             "forecast_24h": forecast_24h
         }
     except Exception as e:
-        print(f"🚨 RUNTIME FAULT DETECTED:\n{traceback.format_exc()}")
+        print(f"🚨 PIPELINE CRASH INJECTION LOG:\n{traceback.format_exc()}")
         raise HTTPException(status_code=400, detail=str(e))

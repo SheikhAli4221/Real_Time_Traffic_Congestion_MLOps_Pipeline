@@ -11,7 +11,7 @@ matplotlib
 seaborn
 
 # Machine Learning & MLOps
-scikit-learn==1.5.1
+scikit-learn
 mlflow
 joblib
 imbalanced-learn
