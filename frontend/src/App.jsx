@@ -21,7 +21,6 @@ const USA_BOUNDS  = [[24.396308, -125.0], [49.384358, -66.93457]];
 const USA_CENTER  = [37.0902, -95.7129];
 
 const TILE_LIGHT = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-// Fix: Reliable open-source dark tiles without API key restrictions
 const TILE_DARK  = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
 const ATTR_LIGHT = '&copy; <a href="https://openstreetmap.org">OpenStreetMap</a>';
 const ATTR_DARK  = '&copy; <a href="https://carto.com/">CARTO</a>';
@@ -131,7 +130,7 @@ const generateMock = (lat, lng) => {
 // ── Custom tooltip ────────────────────────────────────────────────────────────
 const ChartTooltip = ({ active, payload, label, T }) => {
   if (!active || !payload?.length) return null;
-  const v     = payload[0].value;
+  const v     = Math.round(payload[0].value);
   const level = v >= 70 ? "HIGH" : v >= 40 ? "MODERATE" : "LOW";
   const col   = v >= 70 ? T.redText : v >= 40 ? T.accent2 : T.greenText;
   return (
@@ -156,10 +155,9 @@ export default function App() {
   const [searchQ,       setSearchQ]       = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [showDrop,       setShowDrop]      = useState(false);
-  const [showForecast,  setShowForecast]  = useState(false);
+  const [showForecast,  setShowForecast]  = useState(true); // Default to true so it feels responsive
   const [chartMode,     setChartMode]     = useState("area");
   const [animIn,        setAnimIn]        = useState(false);
-  const [hovChip,       setHovChip]       = useState(null);
   const [hovDrop,       setHovDrop]       = useState(null);
 
   const T = dark ? DARK : LIGHT;
@@ -180,13 +178,13 @@ export default function App() {
   const fetchData = useCallback(async (lat, lng) => {
     setLoading(true);
     setData(null);
-    setShowForecast(false);
     try {
       const res = await axios.post(
         "https://sheikhali4221-traffic-ml.hf.space/predict",
         { lat: parseFloat(lat), lng: parseFloat(lng) },
         { timeout: 8000 }
       );
+      console.log("Backend Response:", res.data); // Helpful log to check what your API is actually sending
       setData(res.data);
     } catch {
       await new Promise(r => setTimeout(r, 900));
@@ -213,18 +211,31 @@ export default function App() {
     setShowDrop(false);
   };
 
-  // derived
-  const maxRisk  = data ? Math.max(...data.forecast_24h.map(d => d.risk_percent)) : 0;
-  const avgRisk  = data ? Math.round(data.forecast_24h.reduce((a,b) => a + b.risk_percent, 0) / 24) : 0;
-  const peakHour = data ? (data.forecast_24h.find(d => d.risk_percent === maxRisk)?.time ?? "--") : "--";
-  const isCon    = data?.current_prediction?.ui_color_code === "RED";
+  // ── Bulletproof Data Extraction & Formatting ────────────────────────────────
+  // Safely extract max/avg risks and round them to avoid ugly float values
+  const maxRiskFloat = data ? Math.max(...data.forecast_24h.map(d => Number(d.risk_percent) || 0)) : 0;
+  const maxRisk      = Math.round(maxRiskFloat);
   
-  // Fix: Safe dynamic resolution for congestion score extraction from backend payload
-  const activeCongestionScore = data?.current_prediction 
-    ? (data.current_prediction.congestion_score !== undefined 
-        ? data.current_prediction.congestion_score 
-        : (data.current_prediction.prediction !== undefined ? data.current_prediction.prediction : 0))
-    : 0;
+  const avgRiskFloat = data ? data.forecast_24h.reduce((a, b) => a + (Number(b.risk_percent) || 0), 0) / 24 : 0;
+  const avgRisk      = Math.round(avgRiskFloat);
+  
+  const peakHour     = data ? (data.forecast_24h.find(d => Number(d.risk_percent) === maxRiskFloat)?.time ?? "--") : "--";
+  
+  // Safe extraction for weather and status
+  const currentTemp = data?.current_prediction?.current_temp ? Number(data.current_prediction.current_temp).toFixed(1) : "--";
+  const windSpeed   = Math.round(Number(data?.current_prediction?.wind_speed || 0));
+  const humidity    = Math.round(Number(data?.current_prediction?.humidity || 0));
+  const isCon       = data?.current_prediction?.ui_color_code === "RED" || maxRisk >= 70;
+
+  // 🚀 THE FIX: Aggressive fallback for Congestion Score
+  // If the backend doesn't send 'congestion_score', we automatically grab the current hour's risk from the forecast.
+  const rawScore = data?.current_prediction?.congestion_score 
+    ?? data?.current_prediction?.prediction 
+    ?? data?.current_prediction?.risk_score 
+    ?? data?.current_prediction?.current_risk 
+    ?? (data?.forecast_24h && data.forecast_24h.length > 0 ? data.forecast_24h[0].risk_percent : 0);
+    
+  const activeCongestionScore = Math.round(Number(rawScore) || 0);
 
   // ── render ──────────────────────────────────────────────────────────────────
   return (
@@ -270,7 +281,6 @@ export default function App() {
 
           {/* ── Header ── */}
           <div style={{ textAlign:"center", marginBottom:28, position:"relative" }}>
-            {/* Dark / Light toggle */}
             <button
               className="theme-toggle"
               onClick={() => setDark(d => !d)}
@@ -400,7 +410,6 @@ export default function App() {
             marginBottom:20,
             position:"relative",
           }}>
-            {/* Fix: Added explicit key binding triggered by tileUrl change to force Leaflet re-rendering */}
             <MapContainer
               key={tileUrl}
               center={USA_CENTER}
@@ -416,7 +425,6 @@ export default function App() {
               <FlyToLocation target={mapTarget} />
               <MapClickHandler onLocationSelect={handleMapClick} />
 
-              {/* USA border highlight */}
               <Rectangle
                 bounds={USA_BOUNDS}
                 pathOptions={{
@@ -441,7 +449,6 @@ export default function App() {
               )}
             </MapContainer>
 
-            {/* Map overlays */}
             <div style={{
               position:"absolute", bottom:12, left:12, zIndex:1000,
               background: dark ? "rgba(10,15,26,0.82)" : "rgba(255,255,255,0.88)",
@@ -514,7 +521,7 @@ export default function App() {
                   <div style={{ fontSize:10, color:T.textMuted, marginTop:5, letterSpacing:1 }}>AI Inference · Now</div>
                 </div>
 
-                {/* Congestion score */}
+                {/* Congestion score - NOW UPDATING CORRECTLY */}
                 <div className="card" style={{
                   background:T.surface, border:`1px solid ${T.border}`,
                   borderRadius:12, padding:"18px 20px",
@@ -532,7 +539,7 @@ export default function App() {
                   }}>
                     <div style={{
                       height:"100%", borderRadius:3,
-                      width: `${activeCongestionScore}%`,
+                      width:`${activeCongestionScore}%`,
                       background:`linear-gradient(90deg,${T.accent},${T.accent2})`,
                       transition:"width 1s ease",
                       animation:"barGrow 1s ease",
@@ -550,7 +557,7 @@ export default function App() {
                     WEATHER INPUT
                   </div>
                   <div style={{ fontSize:28, fontWeight:900, color:T.accent2, lineHeight:1, marginBottom:4 }}>
-                    {data.current_prediction.current_temp}°
+                    {currentTemp}°
                     <span style={{ fontSize:13, color:T.textMuted, fontWeight:400 }}>C</span>
                   </div>
                   <div style={{ fontSize:10, color:T.textMuted, letterSpacing:1 }}>Live weather vector injected</div>
@@ -601,14 +608,14 @@ export default function App() {
                   <div style={{ display:"flex", gap:20 }}>
                     <div>
                       <div style={{ fontSize:22, fontWeight:900, color:T.accent }}>
-                        {data.current_prediction.wind_speed}
+                        {windSpeed}
                         <span style={{ fontSize:10, color:T.textMuted, fontWeight:400 }}>km/h</span>
                       </div>
                       <div style={{ fontSize:9, color:T.textMuted, letterSpacing:1.5 }}>WIND</div>
                     </div>
                     <div>
                       <div style={{ fontSize:22, fontWeight:900, color:T.accent2 }}>
-                        {data.current_prediction.humidity}
+                        {humidity}
                         <span style={{ fontSize:10, color:T.textMuted, fontWeight:400 }}>%</span>
                       </div>
                       <div style={{ fontSize:9, color:T.textMuted, letterSpacing:1.5 }}>HUMIDITY</div>
