@@ -3,15 +3,20 @@ FROM python:3.9
 # Working directory set karo
 WORKDIR /code
 
-# Requirements ko copy karo jo backend folder mein hain aur install karo
-COPY ./backend/requirements.txt /code/requirements.txt
-RUN pip install --no-cache-dir --upgrade -r /code/requirements.txt
+# Sab se pehle pip ko upgrade karo (HF network issues se bachne ke liye)
+RUN pip install --no-cache-dir --upgrade pip
 
-# Pure backend folder ke contents ko /code ke andar copy karo
+# Requirements file ko backend folder se container ke andar copy karo
+COPY ./backend/requirements.txt /code/requirements.txt
+
+# Sari libraries ko explicitly install karo
+RUN pip install --no-cache-dir -r /code/requirements.txt
+
+# Ab pure backend folder ke contents (main.py, model.pkl) ko copy karo
 COPY ./backend /code
 
-# Port 7860 Hugging Face ka mandatory standard port hai
+# Port 7860 Hugging Face ka standard port hai
 EXPOSE 7860
 
-# FastAPI ko chalane ki command (Hugging Face par app.py ya main.py chalane ke liye)
+# FastAPI web server ko trigger karo
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "7860"]

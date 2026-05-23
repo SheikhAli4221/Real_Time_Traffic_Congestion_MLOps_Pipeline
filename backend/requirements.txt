@@ -1,6 +1,8 @@
 fastapi
 uvicorn
-scikit-learn
-joblib
-imbalanced-learn
 pydantic
+joblib
+pandas
+requests
+python-dotenv
+scikit-learn
