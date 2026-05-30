@@ -28,6 +28,7 @@ jobs:
           pip install pandas psycopg2-binary joblib python-dotenv imbalanced-learn mlflow
           # Force lock scikit-learn to match your active model environment
           pip install scikit-learn==1.3.2 
+          pip install -r requirements.txt
 
       - name: Run CT Script
         env:
