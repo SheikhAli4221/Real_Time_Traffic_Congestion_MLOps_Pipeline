@@ -26,8 +26,16 @@ app.add_middleware(
 RF_MODEL_PATH  = "traffic_rf_model.pkl"
 XGB_MODEL_PATH = "traffic_xgb_model.pkl"
 
+# --- NEW REGRESSION MODEL PATH ---
+XGB_REG_MODEL_PATH = "traffic_xgb_reg_model.pkl"
+# ---------------------------------
+
 rf_model  = None
 xgb_model = None
+
+# --- NEW REGRESSION MODEL VARIABLE ---
+xgb_reg_model = None
+# -------------------------------------
 
 try:
     if os.path.exists(RF_MODEL_PATH):
@@ -46,6 +54,17 @@ try:
         print("⚠️  XGBoost model not found — will run RF-only mode.")
 except Exception as e:
     print(f"❌ XGBoost load error: {e}")
+
+# --- NEW REGRESSION MODEL LOAD ---
+try:
+    if os.path.exists(XGB_REG_MODEL_PATH):
+        xgb_reg_model = joblib.load(XGB_REG_MODEL_PATH)
+        print("✅ XGBoost Regressor loaded from registry.")
+    else:
+        print("⚠️  XGBoost Regressor not found — speed drop won't be predicted.")
+except Exception as e:
+    print(f"❌ XGBoost Regressor load error: {e}")
+# ---------------------------------
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 OPENWEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
@@ -98,8 +117,9 @@ def health_check():
         "status": "Active",
         "rf_model_loaded":  rf_model  is not None,
         "xgb_model_loaded": xgb_model is not None,
+        "xgb_reg_model_loaded": xgb_reg_model is not None, # --- NEW ---
         "ensemble_mode":    rf_model is not None and xgb_model is not None,
-        "message": "Traffic MLOps Inference Engine v2.0 — RF + XGBoost Ensemble"
+        "message": "Traffic MLOps Inference Engine v2.0 — RF + XGBoost Ensemble + Regression"
     }
 
 
@@ -123,16 +143,25 @@ def model_info():
             "status": "production",
             "weight": 0.55
         })
+    # --- NEW REGRESSION INFO ---
+    if xgb_reg_model:
+        models.append({
+            "name": "XGBoost Regressor (Speed Drop)",
+            "id": "xgb_reg_v1",
+            "type": "gradient_boosting_regression",
+            "status": "production"
+        })
+    # ---------------------------
     return {
         "models": models,
-        "ensemble_active": len(models) == 2,
+        "ensemble_active": len(models) >= 2,
         "feature_columns": FEATURE_COLUMNS
     }
 
 
 @app.post("/predict")
 def predict_traffic(location: LocationInput):
-    global rf_model, xgb_model
+    global rf_model, xgb_model, xgb_reg_model
 
     # ── Lazy-load guard ──────────────────────────────────────────────────────
     if not rf_model:
@@ -194,12 +223,12 @@ def predict_traffic(location: LocationInput):
                 float(closest.get("visibility", 10000)),
                 float(closest["main"]["temp"]),
                 float(closest.get("wind", {}).get("speed", 0) * 3.6), # NAYA: wind_speed (m/s to km/h)
-                float(real_free_flow)                                           # NAYA: free_flow_speed_kmh baseline
+                float(real_free_flow)                                 # NAYA: free_flow_speed_kmh baseline
             ])
 
         X = pd.DataFrame(features_list, columns=FEATURE_COLUMNS).values
 
-        # ── Inference ────────────────────────────────────────────────────────
+        # ── Inference (Classification) ────────────────────────────────────────
         rf_scores = get_risk_score(rf_model, X)
 
         if xgb_model:
@@ -210,12 +239,24 @@ def predict_traffic(location: LocationInput):
             final_scores = rf_scores
             model_used   = "random_forest"
 
+        # --- NEW INFERENCE (Regression: Speed Drop) ---
+        if xgb_reg_model:
+            speed_drops = xgb_reg_model.predict(X)
+        else:
+            speed_drops = [0.0] * 24  # Safe Fallback
+        # ----------------------------------------------
+
         # ── Build 24h forecast ───────────────────────────────────────────────
         forecast_24h = []
         for i in range(24):
             future_time, closest = parsed_hours[i]
             risk  = round(final_scores[i], 1)
             label = build_risk_label(risk)
+
+            # --- NEW SPEED CALCS ---
+            drop_val = float(speed_drops[i])
+            pred_speed = max(0.0, float(real_free_flow) - drop_val)
+            # -----------------------
 
             forecast_24h.append({
                 "time":         future_time.strftime("%H:00"),
@@ -230,6 +271,11 @@ def predict_traffic(location: LocationInput):
                 "humidity":     closest["main"]["humidity"],
                 "rf_score":     round(rf_scores[i], 1),
                 "xgb_score":    round(xgb_scores[i], 1) if xgb_model else None,
+                
+                # --- NEW REGRESSION OUTPUTS ---
+                "speed_drop_kmh": round(drop_val, 1),
+                "predicted_speed_kmh": round(pred_speed, 1)
+                # ------------------------------
             })
 
         # ── Current snapshot ─────────────────────────────────────────────────
@@ -239,6 +285,11 @@ def predict_traffic(location: LocationInput):
 
         # Wind speed (not always present in every forecast slot)
         wind_speed = round(current_weather.get("wind", {}).get("speed", 0) * 3.6, 1)  # m/s → km/h
+
+        # --- NEW CURRENT SPEED CALCS ---
+        current_drop = float(speed_drops[0])
+        current_pred_speed = max(0.0, float(real_free_flow) - current_drop)
+        # -------------------------------
 
         return {
             "current_prediction": {
@@ -254,11 +305,18 @@ def predict_traffic(location: LocationInput):
                 "wind_speed_kmh":  wind_speed,
                 "city_name":       city_name,
                 "weather_desc":    current_weather.get("weather", [{}])[0].get("description", "").title(),
+                
+                # --- NEW REGRESSION OUTPUTS ---
+                "free_flow_speed_kmh": round(float(real_free_flow), 1),
+                "speed_drop_kmh": round(current_drop, 1),
+                "predicted_speed_kmh": round(current_pred_speed, 1)
+                # ------------------------------
             },
             "forecast_24h":  forecast_24h,
             "model_metadata": {
                 "model_used":   model_used,
                 "ensemble":     xgb_model is not None,
+                "regression_active": xgb_reg_model is not None, # --- NEW ---
                 "rf_weight":    0.45 if xgb_model else 1.0,
                 "xgb_weight":   0.55 if xgb_model else 0.0,
                 "features":     FEATURE_COLUMNS,

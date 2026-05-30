@@ -10,6 +10,11 @@ from sklearn.metrics import f1_score, classification_report
 # 🚫 SMOTE IS OFFICIALLY BANISHED FROM THIS PIPELINE 🚫
 from dotenv import load_dotenv
 
+# --- NEW IMPORTS FOR REGRESSION ---
+from xgboost import XGBRegressor
+from sklearn.metrics import mean_absolute_error, r2_score
+# ----------------------------------
+
 warnings.filterwarnings("ignore", category=UserWarning)
 
 # ── Try importing XGBoost ──────────────────────────────────────────────────────
@@ -27,6 +32,11 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 
 RF_MODEL_PATH  = "backend/traffic_rf_model.pkl"
 XGB_MODEL_PATH = "backend/traffic_xgb_model.pkl"
+
+# --- NEW REGRESSION PATH ---
+XGB_REG_MODEL_PATH = "backend/traffic_xgb_reg_model.pkl"
+# ---------------------------
+
 os.makedirs(os.path.dirname(RF_MODEL_PATH), exist_ok=True)
 
 FEATURE_COLUMNS = ['hour', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c', 'wind_speed', 'free_flow_speed_kmh']
@@ -60,10 +70,19 @@ def continuous_training_pipeline():
     df["is_rush_hour"]= df["hour"].apply(lambda x: 1 if x in [8, 9, 17, 18] else 0)
     df["target"]      = ((df["free_flow_speed_kmh"] - df["current_speed_kmh"]) > 10).astype(int)
 
+    # --- NEW TARGET FOR REGRESSION ---
+    df["speed_drop_kmh"] = df["free_flow_speed_kmh"] - df["current_speed_kmh"]
+    # ---------------------------------
+
     X, y = df[FEATURE_COLUMNS], df["target"]
 
     # Deterministic temporal split — never shuffle production traffic data
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, shuffle=False)
+
+    # --- NEW SPLIT FOR REGRESSION ---
+    y_reg = df["speed_drop_kmh"]
+    _, _, y_train_reg, y_test_reg = train_test_split(X, y_reg, test_size=0.2, shuffle=False)
+    # --------------------------------
 
     print(f"🔥 Training strictly on RAW imbalanced temporal data: {len(X_train)} samples")
 
@@ -84,6 +103,16 @@ def continuous_training_pipeline():
             print(f"🏆 XGB Champion F1: {xgb_champion_f1:.4f}")
         except Exception as e:
             print(f"⚠️  No XGB champion found: {e}")
+            
+        # --- EVALUATE EXISTING REGRESSION CHAMPION ---
+        xgb_reg_champion_r2 = -float('inf')
+        try:
+            xgb_reg_champion = joblib.load(XGB_REG_MODEL_PATH)
+            xgb_reg_champion_r2 = r2_score(y_test_reg, xgb_reg_champion.predict(X_test))
+            print(f"🏆 XGB Regressor Champion R2: {xgb_reg_champion_r2:.4f}")
+        except Exception as e:
+            print(f"⚠️  No XGB Regressor champion found: {e}")
+        # ---------------------------------------------
 
     # ── Train challengers ──────────────────────────────────────────────────────
     print("\n⚔️  Training challengers...")
@@ -134,6 +163,21 @@ def continuous_training_pipeline():
         print(classification_report(y_test, xgb_challenger.predict(X_test),
                                       target_names=["Free Flow", "Congested"], digits=3))
 
+        # --- TRAIN NEW REGRESSION CHALLENGER ---
+        print("\n🚀 Training Champion XGBoost Regressor for Speed Drop...")
+        xgb_reg_challenger = XGBRegressor(
+            n_estimators=100, 
+            learning_rate=0.1, 
+            random_state=42
+        )
+        xgb_reg_challenger.fit(X_train, y_train_reg)
+        
+        reg_predictions = xgb_reg_challenger.predict(X_test)
+        xgb_reg_challenger_mae = mean_absolute_error(y_test_reg, reg_predictions)
+        xgb_reg_challenger_r2 = r2_score(y_test_reg, reg_predictions)
+        print(f"🤺 XGB Regressor Challenger Metrics -> MAE: {xgb_reg_challenger_mae:.2f} | R2: {xgb_reg_challenger_r2:.4f}")
+        # ---------------------------------------
+
     # ── Promotion decisions ────────────────────────────────────────────────────
     print("\n📊 Promotion Decisions:")
     threshold = 0.005
@@ -150,6 +194,14 @@ def continuous_training_pipeline():
             print(f"✅ XGB Challenger promoted! ({xgb_challenger_f1:.4f} > {xgb_champion_f1:.4f})")
         else:
             print(f"❌ XGB Challenger rejected. Champion holds.")
+            
+        # --- PROMOTE REGRESSION MODEL ---
+        if xgb_reg_challenger_r2 > (xgb_reg_champion_r2 + 0.01): # At least 1% R2 improvement to promote
+            joblib.dump(xgb_reg_challenger, XGB_REG_MODEL_PATH)
+            print(f"✅ XGB Regressor Challenger promoted! (R2: {xgb_reg_challenger_r2:.4f} > {max(0, xgb_reg_champion_r2):.4f})")
+        else:
+            print(f"❌ XGB Regressor Challenger rejected. Champion holds.")
+        # --------------------------------
 
     print("\n✅ CT Pipeline complete.")
     print("=" * 60)
