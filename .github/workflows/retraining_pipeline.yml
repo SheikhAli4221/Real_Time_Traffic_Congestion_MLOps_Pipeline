@@ -45,5 +45,6 @@ jobs:
           
           # Force add model because it might be in .gitignore
           git add backend/*.pkl -f
-          git commit -m "🤖 Automated: Retrained Ensemble Models [Skip CI]" || echo "No changes to commit. Both models rejected."
+          git add backend/*.json -f
+          git commit -m "🤖 Automated: Retrained Ensemble Models [Skip CI]" || echo "No changes to commit. All models rejected."
           git push origin main
