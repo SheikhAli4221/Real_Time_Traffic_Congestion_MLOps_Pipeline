@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import joblib
 import pandas as pd
+import numpy as np
 import requests
 import os
 import warnings
@@ -11,7 +12,7 @@ from datetime import datetime, timedelta
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
-app = FastAPI(title="Automated Model Registry Inference Node")
+app = FastAPI(title="Real-Time Traffic Congestion MLOps Inference Engine v2.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -21,125 +22,236 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-MODEL_PATH = "traffic_rf_model.pkl"
-model = None
+# ── Model Registry ─────────────────────────────────────────────────────────────
+RF_MODEL_PATH  = "traffic_rf_model.pkl"
+XGB_MODEL_PATH = "traffic_xgb_model.pkl"
+
+rf_model  = None
+xgb_model = None
 
 try:
-    if os.path.exists(MODEL_PATH):
-        model = joblib.load(MODEL_PATH)
-        print("✅ Production Model Layer Activated Successfully from Local Registry!")
+    if os.path.exists(RF_MODEL_PATH):
+        rf_model = joblib.load(RF_MODEL_PATH)
+        print("✅ Random Forest Champion loaded from registry.")
     else:
-        print("⚠️ Registry Node is empty, awaiting GitHub CT Pipeline artifact push.")
+        print("⚠️  RF model not found — awaiting CT pipeline artifact.")
 except Exception as e:
-    print(f"❌ Critical Registry Loading Error: {e}")
-    model = None
+    print(f"❌ RF load error: {e}")
 
+try:
+    if os.path.exists(XGB_MODEL_PATH):
+        xgb_model = joblib.load(XGB_MODEL_PATH)
+        print("✅ XGBoost model loaded from registry.")
+    else:
+        print("⚠️  XGBoost model not found — will run RF-only mode.")
+except Exception as e:
+    print(f"❌ XGBoost load error: {e}")
+
+# ── Config ─────────────────────────────────────────────────────────────────────
 OPENWEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
+FEATURE_COLUMNS = ['hour', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c']
 
+
+# ── Schemas ───────────────────────────────────────────────────────────────────
 class LocationInput(BaseModel):
     lat: float
     lng: float
 
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+def get_risk_score(model, features_array: np.ndarray) -> list[float]:
+    """Unified inference — works for both RF and XGBoost."""
+    if hasattr(model, "predict_proba"):
+        probs = model.predict_proba(features_array)
+        return [float(p[1]) * 100 for p in probs]
+    preds = model.predict(features_array)
+    return [float(p) * 100 for p in preds]
+
+
+def ensemble_scores(rf_scores: list[float], xgb_scores: list[float],
+                    rf_weight: float = 0.45, xgb_weight: float = 0.55) -> list[float]:
+    """
+    Soft-voting ensemble: XGBoost gets a slightly higher weight because it
+    typically captures non-linear temporal patterns better than RF on tabular
+    traffic data.  Weights are configurable for future A/B experiments.
+    """
+    return [
+        rf_weight * r + xgb_weight * x
+        for r, x in zip(rf_scores, xgb_scores)
+    ]
+
+
+def build_risk_label(risk: float) -> dict:
+    if risk >= 70:
+        return {"level": "CRITICAL", "color": "RED",    "badge": "🔴"}
+    if risk >= 45:
+        return {"level": "HIGH",     "color": "ORANGE", "badge": "🟠"}
+    if risk >= 25:
+        return {"level": "MODERATE", "color": "YELLOW", "badge": "🟡"}
+    return     {"level": "LOW",      "color": "GREEN",  "badge": "🟢"}
+
+
+# ── Routes ─────────────────────────────────────────────────────────────────────
 @app.get("/")
 def health_check():
     return {
         "status": "Active",
-        "model_loaded": True if model else False,
-        "message": "Symmetric Inference Sandbox is Live!"
+        "rf_model_loaded":  rf_model  is not None,
+        "xgb_model_loaded": xgb_model is not None,
+        "ensemble_mode":    rf_model is not None and xgb_model is not None,
+        "message": "Traffic MLOps Inference Engine v2.0 — RF + XGBoost Ensemble"
     }
+
+
+@app.get("/models")
+def model_info():
+    """Expose model registry metadata to the dashboard."""
+    models = []
+    if rf_model:
+        models.append({
+            "name": "Random Forest Classifier",
+            "id": "rf_v1",
+            "type": "ensemble_tree",
+            "status": "champion",
+            "weight": 0.45
+        })
+    if xgb_model:
+        models.append({
+            "name": "XGBoost Classifier",
+            "id": "xgb_v1",
+            "type": "gradient_boosting",
+            "status": "production",
+            "weight": 0.55
+        })
+    return {
+        "models": models,
+        "ensemble_active": len(models) == 2,
+        "feature_columns": FEATURE_COLUMNS
+    }
+
 
 @app.post("/predict")
 def predict_traffic(location: LocationInput):
-    global model
-    
-    if not model:
+    global rf_model, xgb_model
+
+    # ── Lazy-load guard ──────────────────────────────────────────────────────
+    if not rf_model:
         try:
-            model = joblib.load(MODEL_PATH)
-        except:
-            raise HTTPException(status_code=500, detail="Production Model Artifact Registry is corrupt.")
-            
+            rf_model = joblib.load(RF_MODEL_PATH)
+        except Exception:
+            raise HTTPException(status_code=500,
+                detail="RF model artifact missing. Run CT pipeline first.")
+
     if not OPENWEATHER_API_KEY:
-        raise HTTPException(status_code=500, detail="Cloud API Token Security Gateway block active.")
+        raise HTTPException(status_code=500,
+            detail="WEATHER_API_KEY environment variable is not set.")
 
     try:
-        forecast_url = f"https://api.openweathermap.org/data/2.5/forecast?lat={location.lat}&lon={location.lng}&appid={OPENWEATHER_API_KEY}&units=metric"
-        weather_res = requests.get(forecast_url)
+        # ── Weather fetch ────────────────────────────────────────────────────
+        forecast_url = (
+            f"https://api.openweathermap.org/data/2.5/forecast"
+            f"?lat={location.lat}&lon={location.lng}"
+            f"&appid={OPENWEATHER_API_KEY}&units=metric"
+        )
+        weather_res = requests.get(forecast_url, timeout=10)
         if weather_res.status_code != 200:
-            raise Exception("Weather Telemetry endpoint refused handshake.")
-            
-        weather_data = weather_res.json()
-        weather_list = weather_data['list']
-        
-        # Timezone Correction (Bypassing UTC Server Drift)
-        api_offset = weather_data.get('city', {}).get('timezone', 0)
-        base_time = datetime.utcnow() + timedelta(seconds=api_offset)
-        
-        feature_columns = ['hour', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c']
+            raise Exception(f"OpenWeather API error {weather_res.status_code}")
+
+        weather_data  = weather_res.json()
+        weather_list  = weather_data["list"]
+        api_offset    = weather_data.get("city", {}).get("timezone", 0)
+        base_time     = datetime.utcnow() + timedelta(seconds=api_offset)
+        city_name     = weather_data.get("city", {}).get("name", "Unknown")
+
+        # ── Feature matrix (24 hours) ────────────────────────────────────────
         features_list = []
-        parsed_hours = []
-        
+        parsed_hours  = []
+
         for i in range(24):
             future_time = base_time + timedelta(hours=i)
-            target_ts = future_time.timestamp()
-            
-            closest = min(weather_list, key=lambda x: abs(x['dt'] - target_ts))
+            target_ts   = future_time.timestamp()
+            closest     = min(weather_list, key=lambda x: abs(x["dt"] - target_ts))
             parsed_hours.append((future_time, closest))
-            
+
             features_list.append([
                 int(future_time.hour),
-                int(1 if future_time.weekday() >= 5 else 0),
-                int(1 if (17 <= future_time.hour <= 19) or (7 <= future_time.hour <= 9) else 0),
-                float(closest['main']['humidity']),
-                float(closest.get('visibility', 10000)),
-                float(closest['main']['temp'])
+                int(future_time.weekday() >= 5),
+                int((7 <= future_time.hour <= 9) or (17 <= future_time.hour <= 19)),
+                float(closest["main"]["humidity"]),
+                float(closest.get("visibility", 10000)),
+                float(closest["main"]["temp"]),
             ])
 
-        # NumPy Array Bypass Matrix Injection
-        input_matrix = pd.DataFrame(features_list, columns=feature_columns).values
-        
-        if not hasattr(model, "predict_proba"):
-            preds = model.predict(input_matrix)
-            risk_scores = [float(pred * 100) for pred in preds]
-        else:
-            probs = model.predict_proba(input_matrix)
-            risk_scores = [prob[1] * 100 for prob in probs]
+        X = pd.DataFrame(features_list, columns=FEATURE_COLUMNS).values
 
-        # Symmetric Backward Compatibility Keys Mapping Block
+        # ── Inference ────────────────────────────────────────────────────────
+        rf_scores = get_risk_score(rf_model, X)
+
+        if xgb_model:
+            xgb_scores = get_risk_score(xgb_model, X)
+            final_scores = ensemble_scores(rf_scores, xgb_scores)
+            model_used   = "ensemble"
+        else:
+            final_scores = rf_scores
+            model_used   = "random_forest"
+
+        # ── Build 24h forecast ───────────────────────────────────────────────
         forecast_24h = []
         for i in range(24):
-            future_time, closest_weather = parsed_hours[i]
-            risk = risk_scores[i]
-            color = "RED" if risk >= 35.0 else "GREEN"
-            
+            future_time, closest = parsed_hours[i]
+            risk  = round(final_scores[i], 1)
+            label = build_risk_label(risk)
+
             forecast_24h.append({
-                "time": future_time.strftime("%H:00"),
-                "risk_percent": round(risk, 1),
-                "risk": round(risk, 1), 
-                "status": color,
-                "ui_color_code": color,
-                "temp": closest_weather['main']['temp'],
-                "current_temp": closest_weather['main']['temp']
+                "time":         future_time.strftime("%H:00"),
+                "risk_percent": risk,
+                "risk":         risk,
+                "status":       label["color"],
+                "ui_color_code":label["color"],
+                "level":        label["level"],
+                "badge":        label["badge"],
+                "temp":         round(closest["main"]["temp"], 1),
+                "current_temp": round(closest["main"]["temp"], 1),
+                "humidity":     closest["main"]["humidity"],
+                "rf_score":     round(rf_scores[i], 1),
+                "xgb_score":    round(xgb_scores[i], 1) if xgb_model else None,
             })
-            
-        current_risk = risk_scores[0]
-        current_color = "RED" if current_risk >= 35.0 else "GREEN"
-        current_weather_block = parsed_hours[0][1]
-        
-        # 🔥 THE MASTER FIX: Flat Top-Level Weather Injection
-        # Hum response ke dono layers me temp aur status data bhej rahe hain 
-        # taake frontend ka component jahan se bhi read kare, data mil jaye!
+
+        # ── Current snapshot ─────────────────────────────────────────────────
+        current_risk    = round(final_scores[0], 1)
+        current_label   = build_risk_label(current_risk)
+        current_weather = parsed_hours[0][1]
+
+        # Wind speed (not always present in every forecast slot)
+        wind_speed = round(current_weather.get("wind", {}).get("speed", 0) * 3.6, 1)  # m/s → km/h
+
         return {
             "current_prediction": {
-                "current_risk": current_risk,
+                "current_risk":    current_risk,
                 "prediction_code": 1 if current_risk >= 35.0 else 0,
-                "status": f"High Risk ({current_risk:.1f}%)" if current_risk >= 35.0 else "Normal Flow",
-                "ui_color_code": current_color,
-                "temp": current_weather_block['main']['temp'],          # Legacy variable support
-                "current_temp": current_weather_block['main']['temp'],  # Extended variable support
-                "humidity": current_weather_block['main']['humidity']
+                "status":          f"{current_label['badge']} {current_label['level']} ({current_risk:.1f}%)",
+                "ui_color_code":   current_label["color"],
+                "level":           current_label["level"],
+                "temp":            round(current_weather["main"]["temp"], 1),
+                "current_temp":    round(current_weather["main"]["temp"], 1),
+                "feels_like":      round(current_weather["main"].get("feels_like", current_weather["main"]["temp"]), 1),
+                "humidity":        current_weather["main"]["humidity"],
+                "wind_speed_kmh":  wind_speed,
+                "city_name":       city_name,
+                "weather_desc":    current_weather.get("weather", [{}])[0].get("description", "").title(),
             },
-            "forecast_24h": forecast_24h
+            "forecast_24h":  forecast_24h,
+            "model_metadata": {
+                "model_used":   model_used,
+                "ensemble":     xgb_model is not None,
+                "rf_weight":    0.45 if xgb_model else 1.0,
+                "xgb_weight":   0.55 if xgb_model else 0.0,
+                "features":     FEATURE_COLUMNS,
+            }
         }
+
+    except HTTPException:
+        raise
     except Exception as e:
-        print(f"🚨 PIPELINE CRASH INJECTION LOG:\n{traceback.format_exc()}")
+        print(f"🚨 PIPELINE ERROR:\n{traceback.format_exc()}")
         raise HTTPException(status_code=400, detail=str(e))

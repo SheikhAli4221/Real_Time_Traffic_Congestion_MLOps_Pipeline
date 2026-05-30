@@ -3,85 +3,158 @@ import pandas as pd
 import psycopg2
 import joblib
 import warnings
+import numpy as np
 from sklearn.model_selection import train_test_split
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import f1_score
+from sklearn.metrics import f1_score, classification_report
 from imblearn.over_sampling import SMOTE
 from dotenv import load_dotenv
 
-# Suppress version mismatch warnings to keep logs clean, but we must stay locked!
 warnings.filterwarnings("ignore", category=UserWarning)
+
+# ── Try importing XGBoost ──────────────────────────────────────────────────────
+try:
+    from xgboost import XGBClassifier
+    XGBOOST_AVAILABLE = True
+    print("✅ XGBoost available — ensemble training enabled.")
+except ImportError:
+    XGBOOST_AVAILABLE = False
+    print("⚠️  XGBoost not installed. Run: pip install xgboost")
+    print("    Falling back to RF-only training.")
 
 load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL")
 
-MODEL_PATH = "backend/traffic_rf_model.pkl"
-os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
+RF_MODEL_PATH  = "backend/traffic_rf_model.pkl"
+XGB_MODEL_PATH = "backend/traffic_xgb_model.pkl"
+os.makedirs(os.path.dirname(RF_MODEL_PATH), exist_ok=True)
+
+FEATURE_COLUMNS = ['hour', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c']
+
 
 def continuous_training_pipeline():
-    print("🚀 Starting Continuous Training (CT) Pipeline...")
+    print("=" * 60)
+    print("🚀 CT Pipeline v2.0 — RF + XGBoost Ensemble")
+    print("=" * 60)
 
     if not DATABASE_URL:
-        print("❌ Error: DATABASE_URL not found in environment!")
+        print("❌ DATABASE_URL not found in environment!")
         return
 
+    # ── Data fetch ─────────────────────────────────────────────────────────────
     try:
-        conn = psycopg2.connect(DATABASE_URL)
-        # CRITICAL FIX: Explicitly ordering by timestamp in SQL to lock the row order forever
+        conn  = psycopg2.connect(DATABASE_URL)
         query = "SELECT * FROM traffic_weather_data ORDER BY timestamp ASC"
-        df = pd.read_sql(query, conn)
+        df    = pd.read_sql(query, conn)
         conn.close()
-        print(f"✅ Data fetched deterministic: {len(df)} rows")
+        print(f"✅ Fetched {len(df)} rows (deterministic order)")
     except Exception as e:
         print(f"❌ DB Error: {e}")
         return
 
-    # --- Feature Engineering ---
-    df['timestamp'] = pd.to_datetime(df['timestamp'])
-    df['hour'] = df['timestamp'].dt.hour
-    df['is_weekend'] = df['timestamp'].dt.dayofweek.apply(lambda x: 1 if x >= 5 else 0)
-    df['is_rush_hour'] = df['hour'].apply(lambda x: 1 if x in [8, 9, 17, 18] else 0)
-    df['target'] = ((df['free_flow_speed_kmh'] - df['current_speed_kmh']) > 10).astype(int)
+    # ── Feature Engineering ────────────────────────────────────────────────────
+    df["timestamp"]   = pd.to_datetime(df["timestamp"])
+    df["hour"]        = df["timestamp"].dt.hour
+    df["is_weekend"]  = (df["timestamp"].dt.dayofweek >= 5).astype(int)
+    df["is_rush_hour"]= df["hour"].apply(lambda x: 1 if x in [8, 9, 17, 18] else 0)
+    df["target"]      = ((df["free_flow_speed_kmh"] - df["current_speed_kmh"]) > 10).astype(int)
 
-    features = ['hour', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c']
-    X, y = df[features], df['target']
-    
-    # CRITICAL FIX: shuffle=False combined with ordered SQL data guarantees X_test never changes!
+    X, y = df[FEATURE_COLUMNS], df["target"]
+
+    # Deterministic temporal split — never shuffle production traffic data
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, shuffle=False)
 
-    # SMOTE only on training data
+    # SMOTE on training set only
     X_res, y_res = SMOTE(random_state=42, k_neighbors=5).fit_resample(X_train, y_train)
+    print(f"   SMOTE: {len(X_train)} → {len(X_res)} training samples")
 
-    # --- Champion Evaluation ---
+    # ── Evaluate existing champions ────────────────────────────────────────────
     try:
-        champion_model = joblib.load(MODEL_PATH)
-        champion_f1 = f1_score(y_test, champion_model.predict(X_test))
-        print(f"🏆 Champion Genuine F1 (on strict unseen data): {champion_f1:.4f}")
+        rf_champion    = joblib.load(RF_MODEL_PATH)
+        rf_champion_f1 = f1_score(y_test, rf_champion.predict(X_test))
+        print(f"🏆 RF Champion F1: {rf_champion_f1:.4f}")
     except Exception as e:
-        champion_f1 = 0.0
-        print(f"⚠️ No active Champion evaluated. Reason: {e}")
+        rf_champion_f1 = 0.0
+        print(f"⚠️  No RF champion found: {e}")
 
-    # --- Challenger Training ---
-    # Constraining hyper-parameters so model naturally generalizes without memorizing data
-    challenger_model = RandomForestClassifier(
+    xgb_champion_f1 = 0.0
+    if XGBOOST_AVAILABLE:
+        try:
+            xgb_champion    = joblib.load(XGB_MODEL_PATH)
+            xgb_champion_f1 = f1_score(y_test, xgb_champion.predict(X_test))
+            print(f"🏆 XGB Champion F1: {xgb_champion_f1:.4f}")
+        except Exception as e:
+            print(f"⚠️  No XGB champion found: {e}")
+
+    # ── Train challengers ──────────────────────────────────────────────────────
+    print("\n⚔️  Training challengers...")
+
+    # Random Forest challenger
+    rf_challenger = RandomForestClassifier(
         n_estimators=150,
-        max_depth=10,             # Keep it shallow so it doesn't overfit
+        max_depth=10,
         min_samples_split=10,
         min_samples_leaf=5,
-        class_weight="balanced",  # Vital to boost true F1 on imbalanced traffic data
+        class_weight="balanced",
         random_state=42,
         n_jobs=-1
     )
-    challenger_model.fit(X_res, y_res)
-    challenger_f1 = f1_score(y_test, challenger_model.predict(X_test))
-    print(f"🤺 Challenger F1: {challenger_f1:.4f}")
+    rf_challenger.fit(X_res, y_res)
+    rf_challenger_f1 = f1_score(y_test, rf_challenger.predict(X_test))
+    print(f"🤺 RF Challenger F1:  {rf_challenger_f1:.4f}")
+    print(classification_report(y_test, rf_challenger.predict(X_test),
+                                  target_names=["Free Flow", "Congested"], digits=3))
 
-    # Decision Block
-    if challenger_f1 > (champion_f1 + 0.005):
-        print("✅ VICTORY! Challenger is genuinely better. Saving as new Champion.")
-        joblib.dump(challenger_model, MODEL_PATH)
+    # XGBoost challenger
+    if XGBOOST_AVAILABLE:
+        # scale_pos_weight balances the imbalanced classes naturally
+        neg_count  = int((y_res == 0).sum())
+        pos_count  = int((y_res == 1).sum())
+        spw        = neg_count / max(pos_count, 1)
+
+        xgb_challenger = XGBClassifier(
+            n_estimators=300,
+            max_depth=6,
+            learning_rate=0.05,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            scale_pos_weight=spw,
+            use_label_encoder=False,
+            eval_metric="logloss",
+            random_state=42,
+            n_jobs=-1,
+            verbosity=0,
+        )
+        xgb_challenger.fit(
+            X_res, y_res,
+            eval_set=[(X_test, y_test)],
+            verbose=False
+        )
+        xgb_challenger_f1 = f1_score(y_test, xgb_challenger.predict(X_test))
+        print(f"🤺 XGB Challenger F1: {xgb_challenger_f1:.4f}")
+        print(classification_report(y_test, xgb_challenger.predict(X_test),
+                                      target_names=["Free Flow", "Congested"], digits=3))
+
+    # ── Promotion decisions ────────────────────────────────────────────────────
+    print("\n📊 Promotion Decisions:")
+    threshold = 0.005
+
+    if rf_challenger_f1 > (rf_champion_f1 + threshold):
+        joblib.dump(rf_challenger, RF_MODEL_PATH)
+        print(f"✅ RF Challenger promoted! ({rf_challenger_f1:.4f} > {rf_champion_f1:.4f})")
     else:
-        print("❌ REJECTED. Existing Champion is still superior on this temporal block.")
+        print(f"❌ RF Challenger rejected. Champion holds. ({rf_challenger_f1:.4f} <= {rf_champion_f1:.4f})")
+
+    if XGBOOST_AVAILABLE:
+        if xgb_challenger_f1 > (xgb_champion_f1 + threshold):
+            joblib.dump(xgb_challenger, XGB_MODEL_PATH)
+            print(f"✅ XGB Challenger promoted! ({xgb_challenger_f1:.4f} > {xgb_champion_f1:.4f})")
+        else:
+            print(f"❌ XGB Challenger rejected. Champion holds.")
+
+    print("\n✅ CT Pipeline complete.")
+    print("=" * 60)
+
 
 if __name__ == "__main__":
     continuous_training_pipeline()

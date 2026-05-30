@@ -15,6 +15,7 @@ scikit-learn
 mlflow
 joblib
 imbalanced-learn
+xgboost>=2.0.0
 
 # Backend Serving
 fastapi
