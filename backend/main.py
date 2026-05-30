@@ -49,8 +49,8 @@ except Exception as e:
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 OPENWEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
-FEATURE_COLUMNS = ['hour', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c']
-
+TOMTOM_API_KEY = os.getenv("TOMTOM_API_KEY")
+FEATURE_COLUMNS = ['hour', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c', 'wind_speed', 'free_flow_speed_kmh']
 
 # ── Schemas ───────────────────────────────────────────────────────────────────
 class LocationInput(BaseModel):
@@ -163,6 +163,19 @@ def predict_traffic(location: LocationInput):
         base_time     = datetime.utcnow() + timedelta(seconds=api_offset)
         city_name     = weather_data.get("city", {}).get("name", "Unknown")
 
+        # ── 100% REAL Free Flow Speed Fetcher (TomTom API) ──
+        real_free_flow = 65.0  # Emergency Safety Fallback
+        if TOMTOM_API_KEY:
+            try:
+                tomtom_url = f"https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?point={location.lat},{location.lng}&key={TOMTOM_API_KEY}"
+                tt_res = requests.get(tomtom_url, timeout=5)
+                if tt_res.status_code == 200:
+                    tt_data = tt_res.json()
+                    # Road ki asli free flow speed fetch kar li
+                    real_free_flow = float(tt_data["flowSegmentData"]["freeFlowSpeed"])
+            except Exception as e:
+                print(f"⚠️ TomTom API failed, using fallback speed. Error: {e}")
+
         # ── Feature matrix (24 hours) ────────────────────────────────────────
         features_list = []
         parsed_hours  = []
@@ -180,6 +193,8 @@ def predict_traffic(location: LocationInput):
                 float(closest["main"]["humidity"]),
                 float(closest.get("visibility", 10000)),
                 float(closest["main"]["temp"]),
+                float(closest.get("wind", {}).get("speed", 0) * 3.6), # NAYA: wind_speed (m/s to km/h)
+                float(real_free_flow)                                           # NAYA: free_flow_speed_kmh baseline
             ])
 
         X = pd.DataFrame(features_list, columns=FEATURE_COLUMNS).values
