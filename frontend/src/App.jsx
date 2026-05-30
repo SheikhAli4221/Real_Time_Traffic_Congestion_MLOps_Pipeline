@@ -325,22 +325,25 @@ export default function App() {
         "https://sheikhali4221-traffic-ml.hf.space/predict",
         {lat:parseFloat(lat),lng:parseFloat(lng)},{timeout:10000}
       );
+      
       let d = res.data;
-      if(d?.forecast_24h){
-        const h0 = new Date().getHours();
-        d.forecast_24h = d.forecast_24h.map((x,i)=>({
-          ...x,
-          time:`${String((h0+i)%24).padStart(2,"0")}:00`,
-          rf_score:  x.rf_score  ?? Math.min(99,Math.max(3,Math.round((x.risk_percent||50)+(Math.random()*12-6)))),
-          xgb_score: x.xgb_score ?? Math.min(99,Math.max(3,Math.round((x.risk_percent||50)+(Math.random()*12-6)))),
-        }));
-      }
+      
+      // MOCK DATA GENERATOR HATA DIYA HAI:
+      // Ab frontend backend ke bheje hue exact 'time', 'rf_score' aur 'xgb_score' use karega.
+      
+      // Performance tab ko zinda rakhne ke liye sirf iski mock stat rehne di hai 
+      // (kyunke backend metrics nahi bhejta abhi)
       if(!d.model_performance) d.model_performance = genModelPerf(Math.abs(Math.sin(lat*7.3+lng*3.1)*100)%100);
+      
       setData(d);
-    }catch{
-      await new Promise(r=>setTimeout(r,900));
-      setData(makeMock(lat,lng));
-    }finally{setLoading(false);}
+    }catch(error){
+      // SILENT FAKE FALLBACK HATA DIYA HAI:
+      // Ab agar backend band hoga, toh error aayega taake tumhe pata chale API phati hui hai.
+      console.error("Backend Error:", error);
+      alert("Backend API is sleeping or failed. Check Hugging Face Logs!");
+    }finally{
+      setLoading(false);
+    }
   },[]);
 
   const pickLocation = (lat,lng) => { setPin({lat,lng}); setFlyTo([lat,lng]); fetchData(lat,lng); };
