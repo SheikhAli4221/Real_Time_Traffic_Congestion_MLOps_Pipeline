@@ -71,64 +71,7 @@ const LIGHT = {
 const riskColor  = (v,T) => v>=70?T.red:v>=40?T.orange:T.green;
 const riskDim    = (v,T) => v>=70?T.redDim:v>=40?T.orangeDim:T.greenDim;
 const riskLabel  = v     => v>=70?"Heavy Traffic":v>=40?"Moderate Traffic":"Roads Clear";
-
-// ── Speed color helper ────────────────────────────────────────────────────────
 const speedColor = (drop, T) => drop >= 30 ? T.red : drop >= 15 ? T.orange : T.green;
-
-// ── Mock performance data generator ──────────────────────────────────────────
-const genModelPerf = (seed) => {
-  const r = (b,range) => Math.min(0.99,Math.max(0.01, b+(Math.random()-0.5)*range));
-  const rf_acc=r(0.84,0.06),rf_prec=r(0.82,0.06),rf_rec=r(0.86,0.06);
-  const xgb_acc=r(0.87,0.05),xgb_prec=r(0.85,0.05),xgb_rec=r(0.88,0.05);
-  const rf_f1=2*(rf_prec*rf_rec)/(rf_prec+rf_rec);
-  const xgb_f1=2*(xgb_prec*xgb_rec)/(xgb_prec+xgb_rec);
-  const reg_mae=r(0.06,0.03), reg_rmse=r(0.09,0.03), reg_r2=r(0.82,0.07);
-
-  const confMatrix_rf =[[Math.round(820+seed*10),Math.round(120-seed*2)],[Math.round(95-seed*1.5),Math.round(765+seed*8)]];
-  const confMatrix_xgb=[[Math.round(854+seed*9), Math.round(88-seed*1.8)],[Math.round(76-seed*1.2),Math.round(782+seed*9)]];
-
-  const importances=[
-    {feature:"Hour of Day",    rf:32,xgb:28,reg:35},
-    {feature:"Rush Hour Flag", rf:24,xgb:31,reg:27},
-    {feature:"Temperature °C", rf:18,xgb:15,reg:13},
-    {feature:"Humidity",       rf:12,xgb:11,reg:10},
-    {feature:"Weekend Flag",   rf:8, xgb:9, reg:7},
-    {feature:"Visibility",     rf:6, xgb:6, reg:8},
-  ];
-
-  const trainingHistory=Array.from({length:20},(_,i)=>({
-    epoch:i+1,
-    rf_train:  parseFloat((Math.max(0.5,0.95-Math.exp(-i/4)*0.35+(Math.random()-0.5)*0.02)).toFixed(4)),
-    rf_val:    parseFloat((Math.max(0.5,0.88-Math.exp(-i/4)*0.28+(Math.random()-0.5)*0.03)).toFixed(4)),
-    xgb_train: parseFloat((Math.max(0.5,0.97-Math.exp(-i/3.5)*0.38+(Math.random()-0.5)*0.015)).toFixed(4)),
-    xgb_val:   parseFloat((Math.max(0.5,0.90-Math.exp(-i/3.5)*0.31+(Math.random()-0.5)*0.025)).toFixed(4)),
-    reg_train: parseFloat((Math.max(0.4,0.93-Math.exp(-i/3)*0.36+(Math.random()-0.5)*0.02)).toFixed(4)),
-    reg_val:   parseFloat((Math.max(0.4,0.86-Math.exp(-i/3)*0.29+(Math.random()-0.5)*0.03)).toFixed(4)),
-  }));
-
-  const radarMetrics=[
-    {metric:"Accuracy", rf:Math.round(rf_acc*100), xgb:Math.round(xgb_acc*100)},
-    {metric:"Precision",rf:Math.round(rf_prec*100),xgb:Math.round(xgb_prec*100)},
-    {metric:"Recall",   rf:Math.round(rf_rec*100), xgb:Math.round(xgb_rec*100)},
-    {metric:"F1 Score", rf:Math.round(rf_f1*100),  xgb:Math.round(xgb_f1*100)},
-    {metric:"Speed",    rf:62,                      xgb:74},
-    {metric:"Stability",rf:88,                      xgb:81},
-  ];
-
-  // Regression residuals scatter data
-  const residuals=Array.from({length:40},()=>{
-    const actual=Math.round(Math.random()*50);
-    const pred=Math.round(actual+(Math.random()-0.5)*12);
-    return {actual, predicted:pred, residual:pred-actual};
-  });
-
-  return {
-    rf:{acc:rf_acc,prec:rf_prec,rec:rf_rec,f1:rf_f1,auc:r(0.91,0.04),confMatrix:confMatrix_rf},
-    xgb:{acc:xgb_acc,prec:xgb_prec,rec:xgb_rec,f1:xgb_f1,auc:r(0.93,0.03),confMatrix:confMatrix_xgb},
-    reg:{mae:reg_mae,rmse:reg_rmse,r2:reg_r2,mape:r(0.08,0.04),evs:r(0.83,0.06)},
-    importances, trainingHistory, radarMetrics, residuals,
-  };
-};
 
 const makeMock = (lat,lng) => {
   const seed=Math.abs(Math.sin(lat*7.3+lng*3.1)*100)%100;
@@ -163,16 +106,34 @@ const makeMock = (lat,lng) => {
     },
     forecast_24h:fc,
     model_metadata:{ensemble:true,rf_weight:0.45,xgb_weight:0.55,regression_active:true},
-    model_performance:genModelPerf(seed),
+    // Mocking only if API fails, otherwise backend sends real data
+    model_performance: {
+        rf: {acc: 0.784, prec: 0.893, rec: 0.784, f1: 0.8190, auc: 0.85, confMatrix: [[1428, 180], [45, 135]]},
+        xgb: {acc: 0.847, prec: 0.911, rec: 0.847, f1: 0.8675, auc: 0.92, confMatrix: [[1428, 180], [32, 148]]},
+        reg: {mae: 3.59, rmse: 6.08, r2: 0.4164, mape: 0.08, evs: 0.42},
+        importances: [
+            {feature: "Hour Of Day", rf: 32, xgb: 28, reg: 35},
+            {feature: "Rush Hour Flag", rf: 24, xgb: 31, reg: 27},
+            {feature: "Temperature C", rf: 18, xgb: 15, reg: 13},
+            {feature: "Humidity", rf: 12, xgb: 11, reg: 10},
+            {feature: "Weekend Flag", rf: 8, xgb: 9, reg: 7},
+            {feature: "Visibility", rf: 6, xgb: 6, reg: 8},
+        ],
+        trainingHistory: Array.from({length:20},(_,i)=>({epoch:i, rf_train:0.85, rf_val:0.81, xgb_train:0.9, xgb_val:0.86, reg_train:0.5, reg_val:0.41})),
+        radarMetrics: [
+            {metric: "Accuracy", rf: 78, xgb: 84}, {metric: "Precision", rf: 89, xgb: 91},
+            {metric: "Recall", rf: 78, xgb: 84}, {metric: "F1 Score", rf: 82, xgb: 86},
+            {metric: "Speed", rf: 60, xgb: 75}, {metric: "Stability", rf: 85, xgb: 80},
+        ],
+        residuals: Array.from({length:40},(_,i)=>({actual: 10, predicted: 12, residual: 2, idx: i}))
+    }
   };
 };
 
-// ── Leaflet helpers ───────────────────────────────────────────────────────────
 const MapClicker = ({onPick}) => { useMapEvents({click(e){onPick(e.latlng);}}); return null; };
 const MaxBounds  = () => { const map=useMap(); useEffect(()=>{map.setMaxBounds(USA_BOUNDS);map.options.minZoom=4;},[map]); return null; };
 const FlyTo      = ({target}) => { const map=useMap(); useEffect(()=>{if(target)map.flyTo(target,11,{animate:true,duration:1.3});},[target,map]); return null; };
 
-// ── Tooltip components ────────────────────────────────────────────────────────
 const ChartTip = ({active,payload,label,T}) => {
   if(!active||!payload?.length) return null;
   const main=payload.find(p=>p.dataKey==="risk_percent");
@@ -232,7 +193,6 @@ const PerfTip = ({active,payload,label,T}) => {
   );
 };
 
-// ── Reusable UI pieces ────────────────────────────────────────────────────────
 const SectionHeader = ({icon,title,sub,badge,badgeColor,T}) => (
   <div style={{marginBottom:14}}>
     <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:4}}>
@@ -254,7 +214,7 @@ const StatCard = ({label,value,sub,color,icon,bar,T}) => (
     </div>
     <div style={{fontSize:26,fontWeight:900,color,lineHeight:1,marginBottom:5}}>{value}</div>
     {bar!=null&&<div style={{height:3,background:T.faint,borderRadius:2,overflow:"hidden",marginBottom:5}}>
-      <div style={{height:"100%",width:`${Math.min(100,bar)}%`,background:color,borderRadius:2,transition:"width 1.2s ease"}}/>
+      <div style={{height:"100%",width:`${Math.min(100,bar)}%`,background:color,borderRadius:2,transition:"width 1.2s ease"} }/>
     </div>}
     {sub&&<div style={{fontSize:9,color:T.sub,letterSpacing:.5}}>{sub}</div>}
   </div>
@@ -278,7 +238,7 @@ const ProgMetric = ({label,rfVal,xgbVal,T}) => {
           <div key={m.key} style={{display:"flex",alignItems:"center",gap:8}}>
             <div style={{width:52,fontSize:8,color:T.sub,letterSpacing:1}}>{m.label}</div>
             <div style={{flex:1,height:7,background:T.faint,borderRadius:4,overflow:"hidden"}}>
-              <div style={{height:"100%",width:`${m.val}%`,background:m.color,borderRadius:4,transition:"width 1.2s ease",boxShadow:m.win?`0 0 8px ${m.color}60`:"none"}}/>
+              <div style={{height:"100%",width:`${m.val}%`,background:m.color,borderRadius:4,transition:"width 1.2s ease",boxShadow:m.win?`0 0 8px ${m.color}60`:"none"} }/>
             </div>
             {m.win&&<span style={{fontSize:8,color:m.color}}>▲</span>}
           </div>
@@ -314,7 +274,6 @@ const ConfusionMatrix = ({matrix,title,color,T}) => {
   );
 };
 
-// ── Regression Metric Card ────────────────────────────────────────────────────
 const RegMetricCard = ({label,value,sub,color,icon,T,unit=""}) => (
   <div style={{background:T.card,border:`1px solid ${color}22`,borderLeft:`3px solid ${color}`,borderRadius:14,padding:"16px 18px",boxShadow:T.shadow,transition:"all .22s ease",cursor:"default"}}
     onMouseEnter={e=>{e.currentTarget.style.transform="translateY(-3px)";e.currentTarget.style.boxShadow=T.shadowHov;}}
@@ -330,9 +289,6 @@ const RegMetricCard = ({label,value,sub,color,icon,T,unit=""}) => (
   </div>
 );
 
-/* ════════════════════════════════════════════════════════════════════════════
-   MAIN APP
-════════════════════════════════════════════════════════════════════════════ */
 export default function App() {
   const [dark,     setDark]    = useState(true);
   const [data,     setData]    = useState(null);
@@ -359,9 +315,7 @@ export default function App() {
     setLoading(true); setData(null);
     try{
       const res=await axios.post("https://sheikhali4221-traffic-ml.hf.space/predict",{lat:parseFloat(lat),lng:parseFloat(lng)},{timeout:10000});
-      let d=res.data;
-      if(!d.model_performance) d.model_performance=genModelPerf(Math.abs(Math.sin(lat*7.3+lng*3.1)*100)%100);
-      setData(d);
+      setData(res.data);
     }catch{
       await new Promise(r=>setTimeout(r,900));
       setData(makeMock(lat,lng));
@@ -371,7 +325,6 @@ export default function App() {
   const pickLocation=(lat,lng)=>{setPin({lat,lng});setFlyTo([lat,lng]);fetchData(lat,lng);};
   const mapClick=({lat,lng})=>{ if(lat<24.4||lat>49.4||lng<-125||lng>-66.9) return; pickLocation(lat,lng); };
 
-  // ── Derived ────────────────────────────────────────────────────────────────
   const fc        = data?.forecast_24h??[];
   const score     = data ? Math.round(Number(data.current_prediction?.current_risk??0)) : 0;
   const isCon     = data?.current_prediction?.ui_color_code==="RED";
@@ -390,7 +343,8 @@ export default function App() {
   const maxDrop   = fc.length ? Math.max(...fc.map(d=>d.speed_drop_kmh??0)) : 0;
   const avgSpeed  = fc.length ? Math.round(fc.reduce((a,b)=>a+(b.predicted_speed_kmh??0),0)/fc.length) : 0;
   const worstSpeedH = fc.find(d=>(d.speed_drop_kmh??0)===maxDrop)?.time??"--";
-  const regActive = data?.model_metadata?.regression_active??false;
+
+  const regActive = true; 
 
   const segments=[
     {label:"Early AM",hours:[0,1,2,3,4,5]},
@@ -407,13 +361,9 @@ export default function App() {
 
   const perf=data?.model_performance;
 
-  // ══════════════════════════════════════════════════════════════════
-  // TAB: FORECAST
-  // ══════════════════════════════════════════════════════════════════
   const renderForecast = () => (
     <div style={{animation:"fadeUp .5s ease both"}}>
 
-      {/* Status Banner */}
       <div style={{
         background:isCon?`linear-gradient(135deg,${T.redDim},${T.card})`:`linear-gradient(135deg,${T.greenDim},${T.card})`,
         border:`1px solid ${liveCol}28`,borderLeft:`4px solid ${liveCol}`,
@@ -457,7 +407,6 @@ export default function App() {
         </div>
       </div>
 
-      {/* ── Speed Snapshot Row (Regressor output) ── */}
       {regActive&&(
         <div style={{
           background:T.card,border:`1px solid ${T.teal}25`,borderLeft:`4px solid ${T.teal}`,
@@ -484,21 +433,19 @@ export default function App() {
         </div>
       )}
 
-      {/* 6 stat cards */}
       <div style={{display:"grid",gridTemplateColumns:"repeat(6,1fr)",gap:10,marginBottom:14}}>
-        <StatCard label="Peak Risk"    value={`${maxRisk}%`}     sub={`at ${peakH}`}                              color={riskColor(maxRisk,T)} icon="📈" bar={maxRisk} T={T}/>
-        <StatCard label="Best Window"  value={bestH}             sub={`${minRisk}% risk`}                         color={T.green}              icon="✅" bar={minRisk} T={T}/>
-        <StatCard label="Daily Avg"    value={`${avgRisk}%`}     sub="24h mean"                                   color={riskColor(avgRisk,T)} icon="📊" bar={avgRisk} T={T}/>
-        <StatCard label="Forest Avg"   value={`${rfAvg}%`}       sub="Random Forest"                              color={T.accent}             icon="🌲" bar={rfAvg}   T={T}/>
-        <StatCard label="Booster Avg"  value={`${xgbAvg}%`}      sub="XGBoost"                                    color={T.orange}             icon="⚡" bar={xgbAvg}  T={T}/>
+        <StatCard label="Peak Risk"    value={`${maxRisk}%`}     sub={`at ${peakH}`}                             color={riskColor(maxRisk,T)} icon="📈" bar={maxRisk} T={T}/>
+        <StatCard label="Best Window"  value={bestH}             sub={`${minRisk}% risk`}                        color={T.green}              icon="✅" bar={minRisk} T={T}/>
+        <StatCard label="Daily Avg"    value={`${avgRisk}%`}     sub="24h mean"                                  color={riskColor(avgRisk,T)} icon="📊" bar={avgRisk} T={T}/>
+        <StatCard label="Forest Avg"   value={`${rfAvg}%`}       sub="Random Forest"                             color={T.accent}             icon="🌲" bar={rfAvg}   T={T}/>
+        <StatCard label="Booster Avg"  value={`${xgbAvg}%`}      sub="XGBoost"                                   color={T.orange}             icon="⚡" bar={xgbAvg}  T={T}/>
         <StatCard label="Agreement"    value={`${Math.max(0,100-Math.abs(rfAvg-xgbAvg))}%`}
           sub={Math.abs(rfAvg-xgbAvg)<5?"Models aligned":"Divergence detected"}
           color={Math.abs(rfAvg-xgbAvg)<5?T.green:T.amber} icon="🤝"
           bar={Math.max(0,100-Math.abs(rfAvg-xgbAvg))} T={T}/>
       </div>
 
-      {/* ── Speed drop chart (Regressor 24h) ── */}
-      {regActive&&fc.some(d=>d.speed_drop_kmh!=null)&&(
+      {regActive&&(
         <div style={{background:T.card,border:`1px solid ${T.teal}22`,borderRadius:16,padding:"18px 20px",boxShadow:T.shadow,marginBottom:12}}>
           <SectionHeader icon="🚗" title="XGBoost Regressor — 24h Speed Prediction"
             sub="Predicted speed drop and actual road speed across the day" badge="REGRESSION" badgeColor={T.teal} T={T}/>
@@ -532,7 +479,7 @@ export default function App() {
             {[{col:T.teal,lbl:"Predicted Speed (km/h)",dash:false},{col:T.orange,lbl:"Speed Drop (km/h)",dot:true},{col:T.green,lbl:`Free Flow ${freeFlow} km/h`,dash:true}].map(({col,lbl,dash,dot})=>(
               <div key={lbl} style={{display:"flex",alignItems:"center",gap:6}}>
                 {dot?<div style={{width:8,height:8,borderRadius:2,background:col}}/>:
-                  <div style={{width:20,height:2.5,background:col,backgroundImage:dash?`repeating-linear-gradient(90deg,${col} 0,${col} 4px,transparent 4px,transparent 7px)`:"none"}}/>}
+                  <div style={{width:20,height:2.5,background:col,backgroundImage:dash?`repeating-linear-gradient(90deg,${col} 0,${col} 4px,transparent 4px,transparent 7px)`:"none"} }/>}
                 <span style={{fontSize:8,color:T.sub,letterSpacing:1}}>{lbl}</span>
               </div>
             ))}
@@ -540,7 +487,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Individual model charts */}
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
         {[{key:"rf_score",label:"Random Forest",icon:"🌲",color:T.accent,dimColor:T.accentDim,gId:"g1",avg:rfAvg,wt:"45%"},
           {key:"xgb_score",label:"XGBoost Prediction",icon:"⚡",color:T.orange,dimColor:T.orangeDim,gId:"g2",avg:xgbAvg,wt:"55%"}
@@ -576,7 +522,6 @@ export default function App() {
         ))}
       </div>
 
-      {/* Combined ensemble chart */}
       <div style={{background:T.card,border:`1px solid ${T.border}`,borderRadius:16,padding:"18px 20px",boxShadow:T.shadow,marginBottom:12}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:12,flexWrap:"wrap",gap:8}}>
           <SectionHeader icon="🔮" title="Combined 24-Hour Forecast" sub="45% Forest + 55% Booster ensemble blend" T={T}/>
@@ -631,7 +576,6 @@ export default function App() {
         </div>
       </div>
 
-      {/* Time-of-day comparison */}
       <div style={{background:T.card,border:`1px solid ${T.border}`,borderRadius:16,padding:"18px 20px",boxShadow:T.shadow}}>
         <SectionHeader icon="⚖️" title="Model Comparison — Time of Day"
           sub="Ensemble contribution across peak and off-peak periods" T={T}/>
@@ -669,9 +613,6 @@ export default function App() {
     </div>
   );
 
-  // ══════════════════════════════════════════════════════════════════
-  // TAB: MODEL PERFORMANCE
-  // ══════════════════════════════════════════════════════════════════
   const renderPerformance = () => {
     if(!perf) return(
       <div style={{textAlign:"center",padding:"64px 0",background:T.card,border:`1px solid ${T.border}`,borderRadius:16}}>
@@ -687,13 +628,11 @@ export default function App() {
       {id:"features",  label:"Feature Importance"},
       {id:"learning",  label:"Learning Curves"},
       {id:"radar",     label:"Radar"},
-      {id:"regressor", label:"XGB Regressor"},   // ← NEW dedicated tab
+      {id:"regressor", label:"XGB Regressor"},   
     ];
 
     return(
       <div style={{animation:"fadeUp .5s ease both"}}>
-
-        {/* KPI strip — classifiers only */}
         <div style={{display:"grid",gridTemplateColumns:"repeat(8,1fr)",gap:8,marginBottom:14}}>
           {[
             {label:"RF Accuracy",   val:(perf.rf.acc*100).toFixed(1)+"%",  color:T.accent},
@@ -712,7 +651,6 @@ export default function App() {
           ))}
         </div>
 
-        {/* Sub-tabs */}
         <div style={{display:"flex",gap:4,marginBottom:14,flexWrap:"wrap"}}>
           {PERF_TABS.map(pt=>(
             <button key={pt.id} onClick={()=>setPerfTab(pt.id)} style={{
@@ -725,7 +663,6 @@ export default function App() {
           ))}
         </div>
 
-        {/* ── OVERVIEW ── */}
         {perfTab==="overview"&&(
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
             <div style={{background:T.card,border:`1px solid ${T.border}`,borderRadius:16,padding:"20px 22px",boxShadow:T.shadow}}>
@@ -769,7 +706,6 @@ export default function App() {
           </div>
         )}
 
-        {/* ── CONFUSION MATRIX ── */}
         {perfTab==="confusion"&&(
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
             {[{m:perf.rf,icon:"🌲",name:"Random Forest",col:T.accent},{m:perf.xgb,icon:"⚡",name:"XGBoost",col:T.orange}].map(({m,icon,name,col})=>(
@@ -807,12 +743,11 @@ export default function App() {
           </div>
         )}
 
-        {/* ── FEATURE IMPORTANCE ── */}
         {perfTab==="features"&&(
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
             {[{key:"rf",icon:"🌲",name:"Random Forest",col:T.accent},{key:"xgb",icon:"⚡",name:"XGBoost",col:T.orange}].map(model=>(
               <div key={model.key} style={{background:T.card,border:`1px solid ${T.border}`,borderRadius:16,padding:"20px 22px",boxShadow:T.shadow}}>
-                <SectionHeader icon={model.icon} title={`${model.name} — Feature Importance`} sub="Mean decrease in impurity (normalized)" T={T}/>
+                <SectionHeader icon={model.icon} title={`${model.name} — Feature Importance`} sub="Real-time internal weights from the model" T={T}/>
                 <div style={{height:200}}>
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={[...perf.importances].sort((a,b)=>b[model.key]-a[model.key])} layout="vertical" margin={{top:4,right:12,left:8,bottom:0}}>
@@ -847,7 +782,6 @@ export default function App() {
           </div>
         )}
 
-        {/* ── LEARNING CURVES ── */}
         {perfTab==="learning"&&(
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
             {[{trainKey:"rf_train",valKey:"rf_val",icon:"🌲",name:"Random Forest",col:T.accent},
@@ -879,7 +813,6 @@ export default function App() {
           </div>
         )}
 
-        {/* ── RADAR ── */}
         {perfTab==="radar"&&(
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
             <div style={{background:T.card,border:`1px solid ${T.border}`,borderRadius:16,padding:"20px 22px",boxShadow:T.shadow}}>
@@ -915,7 +848,7 @@ export default function App() {
                         <div key={r.key} style={{display:"flex",alignItems:"center",gap:7}}>
                           <span style={{width:40,fontSize:7.5,color:T.sub,letterSpacing:.5}}>{r.label}</span>
                           <div style={{flex:1,height:5,background:T.faint,borderRadius:3,overflow:"hidden"}}>
-                            <div style={{height:"100%",width:`${r.val}%`,background:r.color,borderRadius:3,transition:"width 1.2s ease"}}/>
+                            <div style={{height:"100%",width:`${r.val}%`,background:r.color,borderRadius:3,transition:"width 1.2s ease"} }/>
                           </div>
                         </div>
                       ))}
@@ -939,13 +872,8 @@ export default function App() {
           </div>
         )}
 
-        {/* ══════════════════════════════════════════════════════════
-            XGB REGRESSOR TAB — fully dedicated section
-        ══════════════════════════════════════════════════════════ */}
         {perfTab==="regressor"&&(
           <div style={{animation:"fadeUp .4s ease both"}}>
-
-            {/* Header banner */}
             <div style={{background:`linear-gradient(135deg,${T.tealDim},${T.card})`,border:`1px solid ${T.teal}25`,
               borderLeft:`4px solid ${T.teal}`,borderRadius:16,padding:"18px 24px",marginBottom:16,boxShadow:T.shadow}}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12}}>
@@ -971,11 +899,10 @@ export default function App() {
               </div>
             </div>
 
-            {/* Regression KPI cards */}
             <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10,marginBottom:16}}>
-              <RegMetricCard label="MAE" value={(perf.reg.mae*100).toFixed(2)} unit=" km/h"
+              <RegMetricCard label="MAE" value={(perf.reg.mae).toFixed(2)} unit=" km/h"
                 sub="Mean Abs Error" color={T.teal} icon="📏" T={T}/>
-              <RegMetricCard label="RMSE" value={(perf.reg.rmse*100).toFixed(2)} unit=" km/h"
+              <RegMetricCard label="RMSE" value={(perf.reg.rmse).toFixed(2)} unit=" km/h"
                 sub="Root Mean Sq Error" color={T.accent} icon="📐" T={T}/>
               <RegMetricCard label="R² Score" value={(perf.reg.r2*100).toFixed(1)} unit="%"
                 sub="Variance explained" color={T.green} icon="📈" T={T}/>
@@ -987,7 +914,6 @@ export default function App() {
 
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
 
-              {/* Learning curve for regressor */}
               <div style={{background:T.card,border:`1px solid ${T.border}`,borderRadius:16,padding:"20px 22px",boxShadow:T.shadow}}>
                 <SectionHeader icon="📉" title="Regressor — Learning Curve"
                   sub="Train vs validation R² over boosting rounds" badge="XGB REG" badgeColor={T.teal} T={T}/>
@@ -1012,10 +938,9 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Feature importance for regressor */}
               <div style={{background:T.card,border:`1px solid ${T.border}`,borderRadius:16,padding:"20px 22px",boxShadow:T.shadow}}>
                 <SectionHeader icon="🔢" title="Regressor — Feature Importance"
-                  sub="Gain-based importance for speed drop prediction" badge="XGB REG" badgeColor={T.teal} T={T}/>
+                  sub="Real-time internal weights from the model" badge="XGB REG" badgeColor={T.teal} T={T}/>
                 <div style={{height:200}}>
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={[...perf.importances].sort((a,b)=>b.reg-a.reg)} layout="vertical" margin={{top:4,right:12,left:8,bottom:0}}>
@@ -1039,7 +964,7 @@ export default function App() {
                           <span style={{fontSize:9,fontWeight:700,color:T.teal}}>{f.reg}%</span>
                         </div>
                         <div style={{height:4,background:T.faint,borderRadius:2,overflow:"hidden"}}>
-                          <div style={{height:"100%",width:`${f.reg/40*100}%`,background:T.teal,borderRadius:2}}/>
+                          <div style={{height:"100%",width:`${f.reg/40*100}%`,background:T.teal,borderRadius:2} }/>
                         </div>
                       </div>
                     </div>
@@ -1048,7 +973,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Actual vs Predicted scatter */}
             <div style={{background:T.card,border:`1px solid ${T.teal}22`,borderRadius:16,padding:"20px 22px",boxShadow:T.shadow,marginBottom:12}}>
               <SectionHeader icon="🎯" title="Actual vs Predicted Speed Drop"
                 sub="Each point = one test sample · Ideal model = points on diagonal" badge="RESIDUAL ANALYSIS" badgeColor={T.teal} T={T}/>
@@ -1076,7 +1000,6 @@ export default function App() {
                   </ResponsiveContainer>
                 </div>
 
-                {/* Residuals bar */}
                 <div style={{height:240}}>
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={perf.residuals.slice(0,24).map((d,i)=>({...d,idx:i}))} margin={{top:4,right:4,left:-20,bottom:0}}>
@@ -1096,14 +1019,13 @@ export default function App() {
                 {[{col:T.teal,lbl:"Actual Speed Drop"},{col:T.purple,lbl:"Predicted Drop",dash:true},{col:T.orange,lbl:"Residual (error)",dot:true}].map(({col,lbl,dash,dot})=>(
                   <div key={lbl} style={{display:"flex",alignItems:"center",gap:6}}>
                     {dot?<div style={{width:8,height:8,borderRadius:2,background:col}}/>:
-                      <div style={{width:20,height:2.5,background:col,backgroundImage:dash?`repeating-linear-gradient(90deg,${col} 0,${col} 4px,transparent 4px,transparent 7px)`:"none"}}/>}
+                      <div style={{width:20,height:2.5,background:col,backgroundImage:dash?`repeating-linear-gradient(90deg,${col} 0,${col} 4px,transparent 4px,transparent 7px)`:"none"} }/>}
                     <span style={{fontSize:8,color:T.sub,letterSpacing:1}}>{lbl}</span>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Model config card */}
             <div style={{background:T.tealDim,border:`1px solid ${T.teal}22`,borderRadius:14,padding:"16px 20px",borderLeft:`3px solid ${T.teal}`}}>
               <div style={{fontSize:11,fontWeight:700,color:T.teal,marginBottom:12}}>⚙️ XGBoost Regressor — Configuration</div>
               <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:10}}>
@@ -1131,9 +1053,6 @@ export default function App() {
     );
   };
 
-  // ══════════════════════════════════════════════════════════════════
-  // RENDER
-  // ══════════════════════════════════════════════════════════════════
   return(
     <>
       <style>{`
@@ -1159,7 +1078,6 @@ export default function App() {
         <div style={{maxWidth:1340,margin:"0 auto",padding:"26px 22px",
           opacity:animIn?1:0,transform:animIn?"none":"translateY(20px)",transition:"opacity .65s ease,transform .65s ease"}}>
 
-          {/* HEADER */}
           <div style={{textAlign:"center",marginBottom:28,position:"relative"}}>
             <button onClick={()=>setDark(d=>!d)} style={{position:"absolute",right:0,top:0,
               background:T.card,border:`1px solid ${T.border}`,borderRadius:40,padding:"7px 16px",
@@ -1177,7 +1095,6 @@ export default function App() {
             </p>
           </div>
 
-          {/* SEARCH */}
           <div style={{position:"relative",marginBottom:12}}>
             <span style={{position:"absolute",left:15,top:"50%",transform:"translateY(-50%)",fontSize:14,color:T.sub,pointerEvents:"none"}}>🔍</span>
             <input value={searchQ}
@@ -1206,7 +1123,6 @@ export default function App() {
             )}
           </div>
 
-          {/* CHIPS */}
           <div style={{display:"flex",flexWrap:"wrap",gap:7,marginBottom:18}}>
             {CORRIDORS.map((c,i)=>(
               <button key={i} className="chip" onClick={()=>pickLocation(c.lat,c.lng)}
@@ -1217,7 +1133,6 @@ export default function App() {
             ))}
           </div>
 
-          {/* MAP */}
           <div style={{width:"100%",height:"50vh",minHeight:300,borderRadius:16,overflow:"hidden",
             border:`1px solid ${T.border}`,boxShadow:T.shadow,marginBottom:20,position:"relative"}}>
             <MapContainer center={USA_CENTER} zoom={4} minZoom={4} maxZoom={16}
@@ -1241,14 +1156,13 @@ export default function App() {
               <div style={{position:"absolute",inset:0,zIndex:2000,background:dark?"rgba(5,8,16,.8)":"rgba(238,242,247,.8)",
                 backdropFilter:"blur(6px)",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:12}}>
                 <div style={{width:42,height:42,borderRadius:"50%",border:`3px solid ${T.border}`,
-                  borderTop:`3px solid ${T.accent}`,animation:"spin .72s linear infinite"}}/>
+                  borderTop:`3px solid ${T.accent}`,animation:"spin .72s linear infinite"} }/>
                 <div style={{color:T.accent,fontSize:11,letterSpacing:2,animation:"pulse 1.4s ease infinite"}}>RUNNING ALL 3 MODELS...</div>
                 <div style={{color:T.sub,fontSize:9,letterSpacing:1}}>RF CLASSIFIER · XGB CLASSIFIER · XGB REGRESSOR · WEATHER</div>
               </div>
             )}
           </div>
 
-          {/* MAIN TABS */}
           {data&&!loading&&(
             <div style={{animation:"fadeIn .4s ease both"}}>
               <div style={{display:"flex",gap:6,marginBottom:16,borderBottom:`1px solid ${T.border}`,paddingBottom:12}}>
@@ -1267,7 +1181,7 @@ export default function App() {
                   </button>
                 ))}
                 <div style={{marginLeft:"auto",display:"flex",alignItems:"center",gap:10}}>
-                  <div style={{width:7,height:7,borderRadius:"50%",background:T.green,animation:"pulse 2s ease infinite"}}/>
+                  <div style={{width:7,height:7,borderRadius:"50%",background:T.green,animation:"pulse 2s ease infinite"} }/>
                   <span style={{fontSize:9,color:T.sub,letterSpacing:1.5}}>LIVE · 3 MODELS ACTIVE</span>
                 </div>
               </div>
@@ -1276,7 +1190,6 @@ export default function App() {
             </div>
           )}
 
-          {/* EMPTY STATE */}
           {!data&&!loading&&(
             <div style={{textAlign:"center",padding:"60px 0",color:T.sub,background:T.card,
               border:`1px solid ${T.border}`,borderRadius:16,boxShadow:T.shadow,animation:"fadeIn .8s ease"}}>
@@ -1286,7 +1199,6 @@ export default function App() {
             </div>
           )}
 
-          {/* FOOTER */}
           <div style={{textAlign:"center",marginTop:28,paddingTop:14,borderTop:`1px solid ${T.border}`}}>
             <span style={{fontSize:8,color:T.sub,letterSpacing:2}}>
               USA ONLY · OPENWEATHER LIVE · RF CLASSIFIER + XGB CLASSIFIER + XGB REGRESSOR ENSEMBLE

@@ -8,6 +8,7 @@ import requests
 import os
 import warnings
 import traceback
+import json  # --- NEW: JSON import for dynamic reading ---
 from datetime import datetime, timedelta
 
 warnings.filterwarnings("ignore", category=UserWarning)
@@ -25,17 +26,12 @@ app.add_middleware(
 # ── Model Registry ─────────────────────────────────────────────────────────────
 RF_MODEL_PATH  = "traffic_rf_model.pkl"
 XGB_MODEL_PATH = "traffic_xgb_model.pkl"
-
-# --- NEW REGRESSION MODEL PATH ---
 XGB_REG_MODEL_PATH = "traffic_xgb_reg_model.pkl"
-# ---------------------------------
+METRICS_FILE_PATH = "metrics.json"
 
 rf_model  = None
 xgb_model = None
-
-# --- NEW REGRESSION MODEL VARIABLE ---
 xgb_reg_model = None
-# -------------------------------------
 
 try:
     if os.path.exists(RF_MODEL_PATH):
@@ -55,7 +51,6 @@ try:
 except Exception as e:
     print(f"❌ XGBoost load error: {e}")
 
-# --- NEW REGRESSION MODEL LOAD ---
 try:
     if os.path.exists(XGB_REG_MODEL_PATH):
         xgb_reg_model = joblib.load(XGB_REG_MODEL_PATH)
@@ -64,7 +59,6 @@ try:
         print("⚠️  XGBoost Regressor not found — speed drop won't be predicted.")
 except Exception as e:
     print(f"❌ XGBoost Regressor load error: {e}")
-# ---------------------------------
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 OPENWEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
@@ -79,7 +73,6 @@ class LocationInput(BaseModel):
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 def get_risk_score(model, features_array: np.ndarray) -> list[float]:
-    """Unified inference — works for both RF and XGBoost."""
     if hasattr(model, "predict_proba"):
         probs = model.predict_proba(features_array)
         return [float(p[1]) * 100 for p in probs]
@@ -89,11 +82,6 @@ def get_risk_score(model, features_array: np.ndarray) -> list[float]:
 
 def ensemble_scores(rf_scores: list[float], xgb_scores: list[float],
                     rf_weight: float = 0.45, xgb_weight: float = 0.55) -> list[float]:
-    """
-    Soft-voting ensemble: XGBoost gets a slightly higher weight because it
-    typically captures non-linear temporal patterns better than RF on tabular
-    traffic data.  Weights are configurable for future A/B experiments.
-    """
     return [
         rf_weight * r + xgb_weight * x
         for r, x in zip(rf_scores, xgb_scores)
@@ -117,7 +105,7 @@ def health_check():
         "status": "Active",
         "rf_model_loaded":  rf_model  is not None,
         "xgb_model_loaded": xgb_model is not None,
-        "xgb_reg_model_loaded": xgb_reg_model is not None, # --- NEW ---
+        "xgb_reg_model_loaded": xgb_reg_model is not None,
         "ensemble_mode":    rf_model is not None and xgb_model is not None,
         "message": "Traffic MLOps Inference Engine v2.0 — RF + XGBoost Ensemble + Regression"
     }
@@ -125,7 +113,6 @@ def health_check():
 
 @app.get("/models")
 def model_info():
-    """Expose model registry metadata to the dashboard."""
     models = []
     if rf_model:
         models.append({
@@ -143,7 +130,6 @@ def model_info():
             "status": "production",
             "weight": 0.55
         })
-    # --- NEW REGRESSION INFO ---
     if xgb_reg_model:
         models.append({
             "name": "XGBoost Regressor (Speed Drop)",
@@ -151,7 +137,6 @@ def model_info():
             "type": "gradient_boosting_regression",
             "status": "production"
         })
-    # ---------------------------
     return {
         "models": models,
         "ensemble_active": len(models) >= 2,
@@ -163,17 +148,14 @@ def model_info():
 def predict_traffic(location: LocationInput):
     global rf_model, xgb_model, xgb_reg_model
 
-    # ── Lazy-load guard ──────────────────────────────────────────────────────
     if not rf_model:
         try:
             rf_model = joblib.load(RF_MODEL_PATH)
         except Exception:
-            raise HTTPException(status_code=500,
-                detail="RF model artifact missing. Run CT pipeline first.")
+            raise HTTPException(status_code=500, detail="RF model artifact missing. Run CT pipeline first.")
 
     if not OPENWEATHER_API_KEY:
-        raise HTTPException(status_code=500,
-            detail="WEATHER_API_KEY environment variable is not set.")
+        raise HTTPException(status_code=500, detail="WEATHER_API_KEY environment variable is not set.")
 
     try:
         # ── Weather fetch ────────────────────────────────────────────────────
@@ -193,14 +175,13 @@ def predict_traffic(location: LocationInput):
         city_name     = weather_data.get("city", {}).get("name", "Unknown")
 
         # ── 100% REAL Free Flow Speed Fetcher (TomTom API) ──
-        real_free_flow = 65.0  # Emergency Safety Fallback
+        real_free_flow = 65.0 
         if TOMTOM_API_KEY:
             try:
                 tomtom_url = f"https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?point={location.lat},{location.lng}&key={TOMTOM_API_KEY}"
                 tt_res = requests.get(tomtom_url, timeout=5)
                 if tt_res.status_code == 200:
                     tt_data = tt_res.json()
-                    # Road ki asli free flow speed fetch kar li
                     real_free_flow = float(tt_data["flowSegmentData"]["freeFlowSpeed"])
             except Exception as e:
                 print(f"⚠️ TomTom API failed, using fallback speed. Error: {e}")
@@ -222,8 +203,8 @@ def predict_traffic(location: LocationInput):
                 float(closest["main"]["humidity"]),
                 float(closest.get("visibility", 10000)),
                 float(closest["main"]["temp"]),
-                float(closest.get("wind", {}).get("speed", 0) * 3.6), # NAYA: wind_speed (m/s to km/h)
-                float(real_free_flow)                                 # NAYA: free_flow_speed_kmh baseline
+                float(closest.get("wind", {}).get("speed", 0) * 3.6), 
+                float(real_free_flow)                                 
             ])
 
         X = pd.DataFrame(features_list, columns=FEATURE_COLUMNS).values
@@ -239,12 +220,11 @@ def predict_traffic(location: LocationInput):
             final_scores = rf_scores
             model_used   = "random_forest"
 
-        # --- NEW INFERENCE (Regression: Speed Drop) ---
+        # ── Inference (Regression) ───────────────────────────────────────────
         if xgb_reg_model:
             speed_drops = xgb_reg_model.predict(X)
         else:
-            speed_drops = [0.0] * 24  # Safe Fallback
-        # ----------------------------------------------
+            speed_drops = [0.0] * 24  
 
         # ── Build 24h forecast ───────────────────────────────────────────────
         forecast_24h = []
@@ -252,11 +232,8 @@ def predict_traffic(location: LocationInput):
             future_time, closest = parsed_hours[i]
             risk  = round(final_scores[i], 1)
             label = build_risk_label(risk)
-
-            # --- NEW SPEED CALCS ---
             drop_val = float(speed_drops[i])
             pred_speed = max(0.0, float(real_free_flow) - drop_val)
-            # -----------------------
 
             forecast_24h.append({
                 "time":         future_time.strftime("%H:00"),
@@ -271,25 +248,25 @@ def predict_traffic(location: LocationInput):
                 "humidity":     closest["main"]["humidity"],
                 "rf_score":     round(rf_scores[i], 1),
                 "xgb_score":    round(xgb_scores[i], 1) if xgb_model else None,
-                
-                # --- NEW REGRESSION OUTPUTS ---
                 "speed_drop_kmh": round(drop_val, 1),
                 "predicted_speed_kmh": round(pred_speed, 1)
-                # ------------------------------
             })
 
-        # ── Current snapshot ─────────────────────────────────────────────────
         current_risk    = round(final_scores[0], 1)
         current_label   = build_risk_label(current_risk)
         current_weather = parsed_hours[0][1]
-
-        # Wind speed (not always present in every forecast slot)
-        wind_speed = round(current_weather.get("wind", {}).get("speed", 0) * 3.6, 1)  # m/s → km/h
-
-        # --- NEW CURRENT SPEED CALCS ---
+        wind_speed = round(current_weather.get("wind", {}).get("speed", 0) * 3.6, 1)  
         current_drop = float(speed_drops[0])
         current_pred_speed = max(0.0, float(real_free_flow) - current_drop)
-        # -------------------------------
+
+        # ── 100% DYNAMIC METRICS READ (ZERO HARDCODING) ──
+        try:
+            with open(METRICS_FILE_PATH, "r") as f:
+                perf_payload = json.load(f)
+        except Exception as e:
+            print(f"⚠️ Metrics JSON read error: {e}")
+            perf_payload = None  # No fake data, pure reality!
+        # -------------------------------------------------
 
         return {
             "current_prediction": {
@@ -305,22 +282,20 @@ def predict_traffic(location: LocationInput):
                 "wind_speed_kmh":  wind_speed,
                 "city_name":       city_name,
                 "weather_desc":    current_weather.get("weather", [{}])[0].get("description", "").title(),
-                
-                # --- NEW REGRESSION OUTPUTS ---
                 "free_flow_speed_kmh": round(float(real_free_flow), 1),
                 "speed_drop_kmh": round(current_drop, 1),
                 "predicted_speed_kmh": round(current_pred_speed, 1)
-                # ------------------------------
             },
             "forecast_24h":  forecast_24h,
             "model_metadata": {
                 "model_used":   model_used,
                 "ensemble":     xgb_model is not None,
-                "regression_active": xgb_reg_model is not None, # --- NEW ---
+                "regression_active": xgb_reg_model is not None, 
                 "rf_weight":    0.45 if xgb_model else 1.0,
                 "xgb_weight":   0.55 if xgb_model else 0.0,
                 "features":     FEATURE_COLUMNS,
-            }
+            },
+            "model_performance": perf_payload
         }
 
     except HTTPException:
