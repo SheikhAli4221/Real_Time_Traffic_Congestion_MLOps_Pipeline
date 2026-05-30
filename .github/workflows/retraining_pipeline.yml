@@ -44,11 +44,6 @@ jobs:
           git lfs install
           
           # Force add model because it might be in .gitignore
-          git add -f backend/traffic_rf_model.pkl
-          
-          if git diff --staged --quiet; then
-            echo "No performance victory. Challenger was rejected. Skipping push."
-          else
-            git commit -m "🤖 Automated: Challenger achieved VICTORY! New Champion deployed. [skip ci]"
-            git push origin main
-          fi
+          git add backend/*.pkl -f
+          git commit -m "🤖 Automated: Retrained Ensemble Models [Skip CI]" || echo "No changes to commit. Both models rejected."
+          git push origin main
