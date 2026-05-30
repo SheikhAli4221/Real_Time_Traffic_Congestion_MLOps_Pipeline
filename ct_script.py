@@ -207,7 +207,7 @@ def continuous_training_pipeline():
         dyn_mae = xgb_reg_challenger_mae
         dyn_rmse = np.sqrt(mean_squared_error(y_test_reg, reg_predictions))
         dyn_r2 = xgb_reg_challenger_r2
-        safe_y = np.where(y_test_reg == 0, 1e-6, y_test_reg)
+        safe_y = np.where(np.abs(y_test_reg) < 1.0, 1.0, np.abs(y_test_reg))
         dyn_mape = np.mean(np.abs((y_test_reg - reg_predictions) / safe_y))
     else:
         dyn_mae, dyn_rmse, dyn_r2, dyn_mape = 0.0, 0.0, 0.0, 0.0
