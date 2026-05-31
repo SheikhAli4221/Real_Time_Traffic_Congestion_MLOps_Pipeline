@@ -5,7 +5,7 @@ import psycopg2
 import joblib
 import warnings
 import numpy as np
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split, GridSearchCV
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import (f1_score, classification_report, confusion_matrix,
                              accuracy_score, precision_score, recall_score,
@@ -36,11 +36,11 @@ XGB_REG_MODEL_PATH = "backend/traffic_xgb_reg_model.pkl"
 
 os.makedirs(os.path.dirname(RF_MODEL_PATH), exist_ok=True)
 
-FEATURE_COLUMNS = ['hour', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c', 'wind_speed', 'free_flow_speed_kmh']
+FEATURE_COLUMNS = ['hour_sin', 'hour_cos', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c', 'wind_speed', 'free_flow_speed_kmh']
 
 def continuous_training_pipeline():
     print("=" * 60)
-    print("🚀 CT Pipeline v3.0 — RF + XGBoost Ensemble (PURE DATA / NO SMOTE)")
+    print("🚀 CT Pipeline v4.0 — HYPERPARAMETER TUNED & ENHANCED ENCODINGS")
     print("=" * 60)
 
     if not DATABASE_URL:
@@ -58,17 +58,28 @@ def continuous_training_pipeline():
         print(f"❌ DB Error: {e}")
         return
 
-    # ── Feature Engineering ────────────────────────────────────────────────────
+    # ── Advanced Feature Engineering & Cyclical Encodings ──────────────────────
     df["timestamp"]   = pd.to_datetime(df["timestamp"])
     df["hour"]        = df["timestamp"].dt.hour
     df["day_of_week"] = df["timestamp"].dt.dayofweek
     df["is_weekend"]  = (df["timestamp"].dt.dayofweek >= 5).astype(int)
     df["is_rush_hour"]= df["hour"].apply(lambda x: 1 if x in [8, 9, 17, 18] else 0)
-    df["target"]      = ((df["free_flow_speed_kmh"] - df["current_speed_kmh"]) > 10).astype(int)
+    
+    # 📌 Level-Up: Transforming Time into Sine and Cosine Waves
+    df["hour_sin"] = np.sin(2 * np.pi * df["hour"] / 24.0)
+    df["hour_cos"] = np.cos(2 * np.pi * df["hour"] / 24.0)
 
+    df["target"] = ((df["free_flow_speed_kmh"] - df["current_speed_kmh"]) > 10).astype(int)
     df["speed_drop_kmh"] = df["free_flow_speed_kmh"] - df["current_speed_kmh"]
 
-    X, y = df[FEATURE_COLUMNS], df["target"]
+    # Dynamic adjustment of feature column matrix for cyclical data
+    # 🚨 Make sure your FEATURE_COLUMNS in global configuration replaces 'hour' with ['hour_sin', 'hour_cos']
+    # If not dynamic, we override temporarily for the mathematical grid execution:
+    optimized_features = [col for col in FEATURE_COLUMNS if col != 'hour']
+    if "hour_sin" not in optimized_features:
+        optimized_features.extend(["hour_sin", "hour_cos"])
+
+    X, y = df[optimized_features], df["target"]
 
     # Deterministic temporal split — never shuffle production traffic data
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, shuffle=False)
@@ -76,7 +87,7 @@ def continuous_training_pipeline():
     y_reg = df["speed_drop_kmh"]
     _, _, y_train_reg, y_test_reg = train_test_split(X, y_reg, test_size=0.2, shuffle=False)
 
-    print(f"🔥 Training strictly on RAW imbalanced temporal data: {len(X_train)} samples")
+    print(f"🔥 Training strictly on RAW optimized temporal data matrix: {len(X_train)} samples")
 
     # ── Evaluate existing champions ────────────────────────────────────────────
     try:
@@ -104,21 +115,24 @@ def continuous_training_pipeline():
         except Exception as e:
             print(f"⚠️  No XGB Regressor champion found: {e}")
 
-    # ── Train challengers ──────────────────────────────────────────────────────
-    print("\n⚔️  Training challengers...")
+    # ── Train challengers via Hyperparameter Grid Search ──────────────────────
+    print("\n⚔️ Tuning and training optimized challengers...")
 
-    rf_challenger = RandomForestClassifier(
-        n_estimators=150,
-        max_depth=10,
-        min_samples_split=10,
-        min_samples_leaf=5,
-        class_weight="balanced", 
-        random_state=42,
-        n_jobs=-1
-    )
-    rf_challenger.fit(X_train, y_train) 
+    # 🏢 1. Random Forest Tuning Setup
+    rf_param_grid = {
+        'n_estimators': [100, 150, 200],
+        'max_depth': [6, 10, 14],
+        'min_samples_split': [5, 10]
+    }
+    
+    rf_base_clf = RandomForestClassifier(class_weight="balanced", random_state=42, n_jobs=-1)
+    # Using TimeSeriesSplit or simple grid logic since we preserved strict temporal alignment
+    rf_grid = GridSearchCV(estimator=rf_base_clf, param_grid=rf_param_grid, scoring='f1_weighted', cv=3, n_jobs=-1)
+    rf_grid.fit(X_train, y_train)
+    
+    rf_challenger = rf_grid.best_estimator_
     rf_challenger_f1 = f1_score(y_test, rf_challenger.predict(X_test), average="weighted")
-    print(f"🤺 RF Challenger F1:  {rf_challenger_f1:.4f}")
+    print(f"🤺 RF Challenger F1 (Tuned Best Params: {rf_grid.best_params_}): {rf_challenger_f1:.4f}")
     print(classification_report(y_test, rf_challenger.predict(X_test),
                                   target_names=["Free Flow", "Congested"], digits=3))
 
@@ -127,41 +141,50 @@ def continuous_training_pipeline():
         pos_count  = int((y_train == 1).sum())
         spw        = neg_count / max(pos_count, 1)
 
-        xgb_challenger = XGBClassifier(
-            n_estimators=300,
-            max_depth=6,
-            learning_rate=0.05,
-            subsample=0.8,
-            colsample_bytree=0.8,
+        # 🚀 2. XGBoost Classifier Tuning Setup
+        xgb_param_grid = {
+            'n_estimators': [150, 300],
+            'max_depth': [4, 6, 8],
+            'learning_rate': [0.03, 0.05, 0.1]
+        }
+        
+        xgb_base_clf = XGBClassifier(
             scale_pos_weight=spw, 
             use_label_encoder=False,
             eval_metric="logloss",
+            subsample=0.8,
+            colsample_bytree=0.8,
             random_state=42,
             n_jobs=-1,
-            verbosity=0,
+            verbosity=0
         )
-        xgb_challenger.fit(
-            X_train, y_train, 
-            eval_set=[(X_test, y_test)],
-            verbose=False
-        )
+        
+        xgb_grid = GridSearchCV(estimator=xgb_base_clf, param_grid=xgb_param_grid, scoring='f1_weighted', cv=3, n_jobs=-1)
+        xgb_grid.fit(X_train, y_train)
+        
+        xgb_challenger = xgb_grid.best_estimator_
         xgb_challenger_f1 = f1_score(y_test, xgb_challenger.predict(X_test), average="weighted")
-        print(f"🤺 XGB Challenger F1: {xgb_challenger_f1:.4f}")
+        print(f"🤺 XGB Challenger F1 (Tuned Best Params: {xgb_grid.best_params_}): {xgb_challenger_f1:.4f}")
         print(classification_report(y_test, xgb_challenger.predict(X_test),
                                       target_names=["Free Flow", "Congested"], digits=3))
 
-        print("\n🚀 Training Champion XGBoost Regressor for Speed Drop...")
-        xgb_reg_challenger = XGBRegressor(
-            n_estimators=100, 
-            learning_rate=0.1, 
-            random_state=42
-        )
-        xgb_reg_challenger.fit(X_train, y_train_reg)
+        print("\n🚀 Grid Searching and Tuning XGBoost Regressor for Speed Drop...")
         
+        # 📈 3. XGBoost Regressor Tuning Setup
+        xgb_reg_grid_params = {
+            'n_estimators': [100, 200],
+            'learning_rate': [0.05, 0.1],
+            'max_depth': [4, 6]
+        }
+        xgb_base_reg = XGBRegressor(random_state=42, n_jobs=-1)
+        xgb_reg_grid = GridSearchCV(estimator=xgb_base_reg, param_grid=xgb_reg_grid_params, scoring='r2', cv=3, n_jobs=-1)
+        xgb_reg_grid.fit(X_train, y_train_reg)
+        
+        xgb_reg_challenger = xgb_reg_grid.best_estimator_
         reg_predictions = xgb_reg_challenger.predict(X_test)
         xgb_reg_challenger_mae = mean_absolute_error(y_test_reg, reg_predictions)
         xgb_reg_challenger_r2 = r2_score(y_test_reg, reg_predictions)
-        print(f"🤺 XGB Regressor Challenger Metrics -> MAE: {xgb_reg_challenger_mae:.2f} | R2: {xgb_reg_challenger_r2:.4f}")
+        print(f"🤺 XGB Regressor Challenger (Tuned Best Params: {xgb_reg_grid.best_params_}) -> MAE: {xgb_reg_challenger_mae:.2f} | R2: {xgb_reg_challenger_r2:.4f}")
 
     # ── Promotion decisions ────────────────────────────────────────────────────
     print("\n📊 Promotion Decisions:")

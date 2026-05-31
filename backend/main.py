@@ -63,7 +63,7 @@ except Exception as e:
 # ── Config ─────────────────────────────────────────────────────────────────────
 OPENWEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
 TOMTOM_API_KEY = os.getenv("TOMTOM_API_KEY")
-FEATURE_COLUMNS = ['hour', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c', 'wind_speed', 'free_flow_speed_kmh']
+FEATURE_COLUMNS = ['hour_sin', 'hour_cos', 'is_weekend', 'is_rush_hour', 'humidity', 'visibility', 'temperature_c', 'wind_speed', 'free_flow_speed_kmh']
 
 # ── Schemas ───────────────────────────────────────────────────────────────────
 class LocationInput(BaseModel):
@@ -190,21 +190,29 @@ def predict_traffic(location: LocationInput):
         features_list = []
         parsed_hours  = []
 
+        # ── 24-Hour Forecast Matrix Builder ──────────────────────────────────────────
         for i in range(24):
             future_time = base_time + timedelta(hours=i)
             target_ts   = future_time.timestamp()
             closest     = min(weather_list, key=lambda x: abs(x["dt"] - target_ts))
             parsed_hours.append((future_time, closest))
 
+            # 📌 Mathematical Extraction: Raw hour ko cyclical vector space mein map karo
+            current_hour_scalar = float(future_time.hour)
+            hour_sin = float(np.sin(2 * np.pi * current_hour_scalar / 24.0))
+            hour_cos = float(np.cos(2 * np.pi * current_hour_scalar / 24.0))
+
+            # 🚨 CRITICAL CHECK: Features must strictly follow the new FEATURE_COLUMNS sequence!
             features_list.append([
-                int(future_time.hour),
-                int(future_time.weekday() >= 5),
-                int((7 <= future_time.hour <= 9) or (17 <= future_time.hour <= 19)),
-                float(closest["main"]["humidity"]),
-                float(closest.get("visibility", 10000)),
-                float(closest["main"]["temp"]),
-                float(closest.get("wind", {}).get("speed", 0) * 3.6), 
-                float(real_free_flow)                                 
+                hour_sin,                                                             # Column 1: Cyclical Sine Wave
+                hour_cos,                                                             # Column 2: Cyclical Cosine Wave
+                int(future_time.weekday() >= 5),                                      # Column 3: is_weekend
+                int((7 <= future_time.hour <= 9) or (17 <= future_time.hour <= 19)),  # Column 4: is_rush_hour
+                float(closest["main"]["humidity"]),                                   # Column 5: humidity
+                float(closest.get("visibility", 10000)),                              # Column 6: visibility
+                float(closest["main"]["temp"]),                                       # Column 7: temperature_c
+                float(closest.get("wind", {}).get("speed", 0) * 3.6),                 # Column 8: wind_speed (Converted to km/h)
+                float(real_free_flow)                                                 # Column 9: free_flow_speed_kmh
             ])
 
         X = pd.DataFrame(features_list, columns=FEATURE_COLUMNS).values
