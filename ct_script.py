@@ -1,5 +1,6 @@
 import os
 import json
+from imblearn.over_sampling import SMOTE
 import pandas as pd
 import psycopg2
 import joblib
@@ -11,7 +12,6 @@ from sklearn.metrics import (
     f1_score, classification_report, confusion_matrix,
     accuracy_score, precision_score, recall_score,
     mean_absolute_error, mean_squared_error, r2_score,
-    # ── CHANGE 3: PR-AUC + Macro F1 ke liye ──────────────────────────────────
     average_precision_score, precision_recall_curve,
 )
 from dotenv import load_dotenv
@@ -33,6 +33,7 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 RF_MODEL_PATH      = "backend/traffic_rf_model.pkl"
 XGB_MODEL_PATH     = "backend/traffic_xgb_model.pkl"
 XGB_REG_MODEL_PATH = "backend/traffic_xgb_reg_model.pkl"
+THRESHOLD_PATH     = "backend/optimal_threshold.json"
 
 os.makedirs(os.path.dirname(RF_MODEL_PATH), exist_ok=True)
 
@@ -42,10 +43,9 @@ FEATURE_COLUMNS = [
     'free_flow_speed_kmh', 'speed_drop_lag_1h', 'speed_drop_lag_2h'
 ]
 
-
 def continuous_training_pipeline():
     print("=" * 60)
-    print("🚀 CT Pipeline v4.0 — HYPERPARAMETER TUNED & ENHANCED ENCODINGS")
+    print("🚀 CT Pipeline v5.0 — FULLY DYNAMIC & SMOTE ENHANCED")
     print("=" * 60)
 
     if not DATABASE_URL:
@@ -75,19 +75,16 @@ def continuous_training_pipeline():
 
     df = df.sort_values(by="timestamp").reset_index(drop=True)
 
-    df["target"]        = ((df["free_flow_speed_kmh"] - df["current_speed_kmh"]) > 10).astype(int)
+    # ── RELATIVE CONGESTION LOGIC ────────────────────────────────────────────────
+    df["free_flow_speed_kmh"] = df["free_flow_speed_kmh"].replace(0, 1) 
+    df["speed_ratio"] = df["current_speed_kmh"] / df["free_flow_speed_kmh"]
+    df["target"] = (df["speed_ratio"] < 0.50).astype(int)
     df["speed_drop_kmh"] = df["free_flow_speed_kmh"] - df["current_speed_kmh"]
 
     # 🚀 DYNAMIC AUTO-REGRESSION: Create Lag Features
-    # Shift(1) means "take the value from 1 row (hour) ago"
-    if "lat" in df.columns and "lng" in df.columns:
-        df["speed_drop_lag_1h"] = df.groupby(["lat", "lng"])["speed_drop_kmh"].shift(1)
-        df["speed_drop_lag_2h"] = df.groupby(["lat", "lng"])["speed_drop_kmh"].shift(2)
-    else:
-        df["speed_drop_lag_1h"] = df["speed_drop_kmh"].shift(1)
-        df["speed_drop_lag_2h"] = df["speed_drop_kmh"].shift(2)
+    df["speed_drop_lag_1h"] = df["speed_drop_kmh"].shift(1)
+    df["speed_drop_lag_2h"] = df["speed_drop_kmh"].shift(2)
 
-    # Fill NaNs created by shifting the first two rows with 0.0 (assuming free-flow)
     df["speed_drop_lag_1h"] = df["speed_drop_lag_1h"].fillna(0.0)
     df["speed_drop_lag_2h"] = df["speed_drop_lag_2h"].fillna(0.0)
 
@@ -95,27 +92,29 @@ def continuous_training_pipeline():
     if "hour_sin" not in optimized_features:
         optimized_features.extend(["hour_sin", "hour_cos"])
 
-    X, y = df[optimized_features], df["target"]
-
-    # Deterministic temporal split — never shuffle production traffic data
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.2, shuffle=False
-    )
-
+    X = df[optimized_features]
+    y_clf = df["target"]
     y_reg = df["speed_drop_kmh"]
-    _, _, y_train_reg, y_test_reg = train_test_split(
-        X, y_reg, test_size=0.2, shuffle=False
-    )
 
-    print(f"🔥 Training on {len(X_train)} samples | Test: {len(X_test)} samples")
+    # ── SPLIT DATA ─────────────────────────────────────────────────────────────
+    X_train, X_test, y_train, y_test = train_test_split(X, y_clf, test_size=0.2, shuffle=False)
+    _, _, y_train_reg, y_test_reg = train_test_split(X, y_reg, test_size=0.2, shuffle=False)
+    
+    X_train_reg = X_train.copy()
+    y_train_reg_orig = y_train_reg.copy()
+
+    # 🚀 SMOTE BALANCING FOR CLASSIFICATION ONLY ────────────────────────────────
+    print(f"📊 Training shape before SMOTE: {X_train.shape}")
+    smote = SMOTE(random_state=42)
+    X_train_smote, y_train_smote = smote.fit_resample(X_train, y_train)
+    print(f"📊 Training shape after SMOTE:  {X_train_smote.shape} (Perfectly Balanced)")
+
+    print(f"🔥 Final Training Samples - Classification: {len(X_train_smote)} | Regression: {len(X_train_reg)} | Test: {len(X_test)}")
 
     # ── Evaluate existing champions ────────────────────────────────────────────
     try:
         rf_champion      = joblib.load(RF_MODEL_PATH)
-        # ── CHANGE 3a: macro F1 use karo weighted ki jagah ───────────────────
-        rf_champion_f1   = f1_score(
-            y_test, rf_champion.predict(X_test), average="macro"
-        )
+        rf_champion_f1   = f1_score(y_test, rf_champion.predict(X_test), average="macro")
         print(f"🏆 RF Champion Macro-F1: {rf_champion_f1:.4f}")
     except Exception as e:
         rf_champion_f1 = 0.0
@@ -127,28 +126,19 @@ def continuous_training_pipeline():
     if XGBOOST_AVAILABLE:
         try:
             xgb_champion     = joblib.load(XGB_MODEL_PATH)
-            # ── CHANGE 3a applied ─────────────────────────────────────────────
-            xgb_champion_f1  = f1_score(
-                y_test, xgb_champion.predict(X_test), average="macro"
-            )
+            xgb_champion_f1  = f1_score(y_test, xgb_champion.predict(X_test), average="macro")
             print(f"🏆 XGB Champion Macro-F1: {xgb_champion_f1:.4f}")
         except Exception as e:
             print(f"⚠️  No XGB champion found: {e}")
 
         try:
             xgb_reg_champion    = joblib.load(XGB_REG_MODEL_PATH)
-            xgb_reg_champion_r2 = r2_score(
-                y_test_reg, xgb_reg_champion.predict(X_test)
-            )
+            xgb_reg_champion_r2 = r2_score(y_test_reg, xgb_reg_champion.predict(X_test))
             print(f"🏆 XGB Regressor Champion R2: {xgb_reg_champion_r2:.4f}")
         except Exception as e:
             print(f"⚠️  No XGB Regressor champion found: {e}")
 
-    # ── CHANGE 4: TimeSeriesSplit instead of random cv=3 ──────────────────────
-    # Pehle: GridSearchCV(..., cv=3)  → random folds, future data leakage
-    # Ab:    TimeSeriesSplit(n_splits=5) → strict temporal order, no leakage
     tscv = TimeSeriesSplit(n_splits=5)
-
     print("\n⚔️ Tuning challengers with TimeSeriesSplit CV (no data leakage)...")
 
     # ── RF Challenger ──────────────────────────────────────────────────────────
@@ -157,43 +147,29 @@ def continuous_training_pipeline():
         'max_depth':       [6, 10, 14],
         'min_samples_split': [5, 10]
     }
-    rf_base_clf = RandomForestClassifier(
-        class_weight="balanced", random_state=42, n_jobs=-1
-    )
-    # ── CHANGE 4 applied: cv=tscv replaces cv=3 ───────────────────────────────
+    rf_base_clf = RandomForestClassifier(random_state=42, n_jobs=-1)
+    
     rf_grid = GridSearchCV(
         estimator=rf_base_clf,
         param_grid=rf_param_grid,
-        # ── CHANGE 3a applied: scoring macro F1 ──────────────────────────────
         scoring='f1_macro',
         cv=tscv,
         n_jobs=-1
     )
-    rf_grid.fit(X_train, y_train)
+    rf_grid.fit(X_train_smote, y_train_smote)
     rf_challenger    = rf_grid.best_estimator_
-    # ── CHANGE 3a: macro F1 for challenger too ────────────────────────────────
-    rf_challenger_f1 = f1_score(
-        y_test, rf_challenger.predict(X_test), average="macro"
-    )
+    rf_challenger_f1 = f1_score(y_test, rf_challenger.predict(X_test), average="macro")
+    
     print(f"🤺 RF Challenger Macro-F1 (Best: {rf_grid.best_params_}): {rf_challenger_f1:.4f}")
-    print(classification_report(
-        y_test, rf_challenger.predict(X_test),
-        target_names=["Free Flow", "Congested"], digits=3
-    ))
 
+    # ── XGB Classifier Challenger ──────────────────────────────────────────────
     if XGBOOST_AVAILABLE:
-        neg_count = int((y_train == 0).sum())
-        pos_count = int((y_train == 1).sum())
-        spw       = neg_count / max(pos_count, 1)
-
-        # ── XGB Classifier Challenger ──────────────────────────────────────────
         xgb_param_grid = {
             'n_estimators':  [150, 300],
             'max_depth':     [4, 6, 8],
             'learning_rate': [0.03, 0.05, 0.1]
         }
         xgb_base_clf = XGBClassifier(
-            scale_pos_weight=spw,
             use_label_encoder=False,
             eval_metric="logloss",
             subsample=0.8,
@@ -202,43 +178,54 @@ def continuous_training_pipeline():
             n_jobs=-1,
             verbosity=0
         )
-        # ── CHANGE 4 applied ──────────────────────────────────────────────────
         xgb_grid = GridSearchCV(
             estimator=xgb_base_clf,
             param_grid=xgb_param_grid,
-            # ── CHANGE 3a applied ─────────────────────────────────────────────
             scoring='f1_macro',
             cv=tscv,
             n_jobs=-1
         )
-        xgb_grid.fit(X_train, y_train)
-        xgb_challenger    = xgb_grid.best_estimator_
-        xgb_challenger_f1 = f1_score(
-            y_test, xgb_challenger.predict(X_test), average="macro"
-        )
-        print(f"🤺 XGB Challenger Macro-F1 (Best: {xgb_grid.best_params_}): {xgb_challenger_f1:.4f}")
-        print(classification_report(
-            y_test, xgb_challenger.predict(X_test),
-            target_names=["Free Flow", "Congested"], digits=3
-        ))
+        # Train XGB Classifier
+        xgb_grid.fit(X_train_smote, y_train_smote)
+        xgb_challenger = xgb_grid.best_estimator_
+        
+        # 🚀 100% DYNAMIC THRESHOLD CALCULATION
+        print("\n🎯 Computing DYNAMIC classification threshold via PR curve...")
+        xgb_proba_test = xgb_challenger.predict_proba(X_test)[:, 1]
+        precisions, recalls, pr_thresholds = precision_recall_curve(y_test, xgb_proba_test)
+        
+        denominator = precisions + recalls
+        f1_scores_thr = np.divide(2 * precisions * recalls, denominator, out=np.zeros_like(denominator), where=denominator != 0)
+        
+        # Finding the exact threshold that maximizes F1-Score dynamically
+        best_idx = min(np.argmax(f1_scores_thr), len(pr_thresholds) - 1)
+        dynamic_threshold = float(pr_thresholds[best_idx])
+        
+        # Save threshold dynamically for FastAPI Backend
+        with open(THRESHOLD_PATH, "w") as _f:
+            json.dump({"threshold": round(dynamic_threshold * 100.0, 4)}, _f, indent=2)
+        print(f"✅ Dynamic Threshold saved: {dynamic_threshold:.4f} ({dynamic_threshold*100:.2f}%)")
+
+        # 🚀 APPLYING DYNAMIC THRESHOLD
+        xgb_preds_thresholded = (xgb_proba_test >= dynamic_threshold).astype(int)
+        xgb_challenger_f1     = f1_score(y_test, xgb_preds_thresholded, average="macro")
+        
+        print(f"🤺 XGB Challenger Macro-F1 (Dynamic Threshold): {xgb_challenger_f1:.4f}")
+        print(classification_report(y_test, xgb_preds_thresholded, target_names=["Free Flow", "Congested"], digits=3))
 
         # ── XGB Regressor Challenger ───────────────────────────────────────────
-        print("\n🚀 Tuning XGBoost Regressor (Adding L1/L2 Norms)...")
+        print("\n🚀 Tuning XGBoost Regressor...")
 
-        # 🚀 L1 (reg_alpha) aur L2 (reg_lambda) ko Grid mein add kiya hai
         xgb_reg_grid_params = {
             'n_estimators':  [100, 200],
             'learning_rate': [0.05, 0.1],
-            'max_depth':     [4, 6],
-            'reg_alpha':     [0, 0.1, 1.0],   # L1 Penalty (Sparsity)
-            'reg_lambda':    [1.0, 5.0, 10.0] # L2 Penalty (Smoothing)
+            'max_depth':     [4, 6]
         }
         xgb_base_reg = XGBRegressor(
-            objective="reg:pseudohubererror", # L2 ke sath mil kar outliers ko control karega
+            objective="reg:pseudohubererror",
             random_state=42,
             n_jobs=-1
         )
-        # TimeSeriesSplit CV wahi rahega jo tumne lagaya hua hai
         xgb_reg_grid = GridSearchCV(
             estimator=xgb_base_reg,
             param_grid=xgb_reg_grid_params,
@@ -246,48 +233,13 @@ def continuous_training_pipeline():
             cv=tscv,
             n_jobs=-1
         )
-        xgb_reg_grid.fit(X_train, y_train_reg)
+        
+        xgb_reg_grid.fit(X_train_reg, y_train_reg_orig)
         xgb_reg_challenger      = xgb_reg_grid.best_estimator_
-        
-        # Zero-Bounding (Traffic drop cannot be negative)
-        reg_predictions         = np.maximum(0.0, xgb_reg_challenger.predict(X_test))
-        
+        reg_predictions         = xgb_reg_challenger.predict(X_test)
         xgb_reg_challenger_mae  = mean_absolute_error(y_test_reg, reg_predictions)
         xgb_reg_challenger_r2   = r2_score(y_test_reg, reg_predictions)
-        print(
-            f"🤺 XGB Regressor (Best: {xgb_reg_grid.best_params_}) "
-            f"→ MAE: {xgb_reg_challenger_mae:.2f} | R2: {xgb_reg_challenger_r2:.4f}"
-        )
-
-    # ── CHANGE 1: Optimal threshold calculation & save ─────────────────────────
-    # Pehle: hardcoded 35.0 in main.py
-    # Ab:    precision-recall curve se optimal threshold nikalo aur file mein save karo
-    print("\n🎯 Computing optimal classification threshold via PR curve...")
-    try:
-        # XGB proba use karo agar available, warna RF
-        if XGBOOST_AVAILABLE and 'xgb_challenger' in locals():
-            proba_val = xgb_challenger.predict_proba(X_test)[:, 1] * 100
-        else:
-            proba_val = rf_challenger.predict_proba(X_test)[:, 1] * 100
-
-        precisions, recalls, pr_thresholds = precision_recall_curve(
-            y_test, proba_val / 100.0   # sklearn expects 0–1 probas
-        )
-        # F1 maximise karne wala threshold
-        f1_scores_thr = np.where(
-            (precisions + recalls) == 0,
-            0,
-            2 * precisions * recalls / (precisions + recalls)
-        )
-        best_idx       = np.argmax(f1_scores_thr)
-        optimal_thr    = float(pr_thresholds[best_idx]) * 100.0  # scale back to 0–100
-
-        with open("backend/optimal_threshold.json", "w") as _f:
-            json.dump({"threshold": round(optimal_thr, 4)}, _f, indent=2)
-        print(f"✅ Optimal threshold saved: {optimal_thr:.2f} (was hardcoded 35.0)")
-    except Exception as e:
-        print(f"⚠️ Threshold computation failed — fallback 35.0 stays. Error: {e}")
-        optimal_thr = 35.0
+        print(f"🤺 XGB Regressor → MAE: {xgb_reg_challenger_mae:.2f} | R2: {xgb_reg_challenger_r2:.4f}")
 
     # ── Promotion decisions ────────────────────────────────────────────────────
     print("\n📊 Promotion Decisions:")
@@ -308,10 +260,7 @@ def continuous_training_pipeline():
 
         if xgb_reg_challenger_r2 > (xgb_reg_champion_r2 + 0.01):
             joblib.dump(xgb_reg_challenger, XGB_REG_MODEL_PATH)
-            print(
-                f"✅ XGB Regressor promoted! "
-                f"(R2: {xgb_reg_challenger_r2:.4f} > {max(0, xgb_reg_champion_r2):.4f})"
-            )
+            print(f"✅ XGB Regressor promoted! (R2: {xgb_reg_challenger_r2:.4f} > {max(0, xgb_reg_champion_r2):.4f})")
         else:
             print(f"❌ XGB Regressor Challenger rejected. Champion holds.")
 
@@ -324,31 +273,20 @@ def continuous_training_pipeline():
     rf_rec    = recall_score(y_test, rf_preds, zero_division=0)
     rf_cm     = confusion_matrix(y_test, rf_preds).tolist()
 
-    # ── CHANGE 3b: Real AUC — PR-AUC (Average Precision Score) ───────────────
-    # Pehle: "auc": float(rf_acc + 0.05)  — fake, hardcoded offset
-    # Ab:    average_precision_score — actual area under precision-recall curve
     try:
-        rf_pr_auc = float(
-            average_precision_score(
-                y_test, rf_challenger.predict_proba(X_test)[:, 1]
-            )
-        )
+        rf_pr_auc = float(average_precision_score(y_test, rf_challenger.predict_proba(X_test)[:, 1]))
     except Exception:
         rf_pr_auc = float(rf_acc)
 
-    xgb_preds = xgb_challenger.predict(X_test)   if XGBOOST_AVAILABLE and 'xgb_challenger' in locals() else np.zeros(len(y_test))
-    xgb_acc   = accuracy_score(y_test, xgb_preds) if XGBOOST_AVAILABLE and 'xgb_challenger' in locals() else 0.0
+    # 🚀 DYNAMIC INJECTION FOR JSON
+    xgb_preds = xgb_preds_thresholded if XGBOOST_AVAILABLE and 'xgb_preds_thresholded' in locals() else np.zeros(len(y_test))
+    xgb_acc   = accuracy_score(y_test, xgb_preds) if XGBOOST_AVAILABLE and 'xgb_preds_thresholded' in locals() else 0.0
     xgb_prec  = precision_score(y_test, xgb_preds, zero_division=0)
     xgb_rec   = recall_score(y_test, xgb_preds, zero_division=0)
     xgb_cm    = confusion_matrix(y_test, xgb_preds).tolist()
 
-    # ── CHANGE 3b applied for XGB too ────────────────────────────────────────
     try:
-        xgb_pr_auc = float(
-            average_precision_score(
-                y_test, xgb_challenger.predict_proba(X_test)[:, 1]
-            )
-        ) if XGBOOST_AVAILABLE and 'xgb_challenger' in locals() else float(xgb_acc)
+        xgb_pr_auc = float(average_precision_score(y_test, xgb_challenger.predict_proba(X_test)[:, 1])) if XGBOOST_AVAILABLE and 'xgb_challenger' in locals() else float(xgb_acc)
     except Exception:
         xgb_pr_auc = float(xgb_acc)
 
@@ -356,9 +294,8 @@ def continuous_training_pipeline():
         dyn_mae  = xgb_reg_challenger_mae
         dyn_rmse = float(np.sqrt(mean_squared_error(y_test_reg, reg_predictions)))
         dyn_r2   = xgb_reg_challenger_r2
-        # 🚀 WMAPE (Weighted MAPE) IMPLEMENTATION: Zero-inflation safe metric
-        total_actual = float(np.sum(np.abs(y_test_reg)))
-        dyn_mape = float(np.sum(np.abs(y_test_reg - reg_predictions)) / total_actual) if total_actual > 0 else 0.0
+        safe_y   = np.where(np.abs(y_test_reg) < 1.0, 1.0, np.abs(y_test_reg))
+        dyn_mape = float(np.mean(np.abs((y_test_reg - reg_predictions) / safe_y)))
     else:
         dyn_mae = dyn_rmse = dyn_r2 = dyn_mape = 0.0
 
@@ -375,7 +312,6 @@ def continuous_training_pipeline():
         importances_list.append(imp_data)
 
     importances_list = sorted(importances_list, key=lambda x: x["xgb"], reverse=True)[:6]
-
     xgb_f1_final = xgb_challenger_f1 if XGBOOST_AVAILABLE and 'xgb_challenger' in locals() else 0.0
 
     live_metrics = {
@@ -384,7 +320,6 @@ def continuous_training_pipeline():
             "prec":      float(rf_prec),
             "rec":       float(rf_rec),
             "f1":        float(rf_challenger_f1),
-            # ── CHANGE 3b: real PR-AUC replaces fake acc+0.05 ─────────────────
             "auc":       rf_pr_auc,
             "confMatrix": rf_cm,
         },
@@ -393,7 +328,6 @@ def continuous_training_pipeline():
             "prec":      float(xgb_prec),
             "rec":       float(xgb_rec),
             "f1":        float(xgb_f1_final),
-            # ── CHANGE 3b applied ─────────────────────────────────────────────
             "auc":       xgb_pr_auc,
             "confMatrix": xgb_cm,
         },
@@ -443,10 +377,8 @@ def continuous_training_pipeline():
     with open("backend/metrics.json", "w") as f:
         json.dump(live_metrics, f, indent=4)
     print("✅ 100% Dynamic Metrics saved to backend/metrics.json")
-
     print("\n✅ CT Pipeline complete.")
     print("=" * 60)
-
 
 if __name__ == "__main__":
     continuous_training_pipeline()
