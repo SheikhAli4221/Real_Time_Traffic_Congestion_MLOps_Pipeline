@@ -34,7 +34,6 @@ xgb_model     = None
 xgb_reg_model = None
 
 # ── CHANGE 1: Load optimal threshold saved by CT pipeline ─────────────────────
-# CT pipeline ab optimal threshold save karta hai — hardcoded 35 hat gaya
 OPTIMAL_THRESHOLD = 35.0  # fallback; overwritten below if file exists
 try:
     if os.path.exists("optimal_threshold.json"):
@@ -76,10 +75,12 @@ except Exception as e:
 # ── Config ─────────────────────────────────────────────────────────────────────
 OPENWEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
 TOMTOM_API_KEY      = os.getenv("TOMTOM_API_KEY")
+
+# 🚀 LAG FEATURES INJECTED (Strictly updating columns to match training)
 FEATURE_COLUMNS     = [
     'hour_sin', 'hour_cos', 'is_weekend', 'is_rush_hour',
     'humidity', 'visibility', 'temperature_c', 'wind_speed',
-    'free_flow_speed_kmh'
+    'free_flow_speed_kmh', 'speed_drop_lag_1h', 'speed_drop_lag_2h'
 ]
 
 # ── Schemas ───────────────────────────────────────────────────────────────────
@@ -106,7 +107,6 @@ def ensemble_scores(rf_scores: list[float], xgb_scores: list[float],
 
 
 def build_risk_label(risk: float) -> dict:
-    # ── CHANGE 1 applied: OPTIMAL_THRESHOLD replaces hardcoded 35 ─────────────
     if risk >= 70:
         return {"level": "CRITICAL", "color": "RED",    "badge": "🔴"}
     if risk >= 45:
@@ -116,21 +116,13 @@ def build_risk_label(risk: float) -> dict:
     return     {"level": "LOW",      "color": "GREEN",  "badge": "🟢"}
 
 
-# ── CHANGE 2: Hurdle Model helper ──────────────────────────────────────────────
-# Zero-inflated target fix: sirf congested hours mein regressor chalao
-# Jab congestion score < OPTIMAL_THRESHOLD → speed drop = 0 (free flow)
+# ── Hurdle Model helper ──────────────────────────────────────────────
 def hurdle_speed_drop(
     congestion_scores: list[float],
     reg_model,
     features_array: np.ndarray,
     threshold: float = None,
 ) -> list[float]:
-    """
-    Two-part Hurdle Model:
-      Part 1 — binary gate: congested ya nahi?
-      Part 2 — regression: sirf congested rows pe predict karo
-    Isse zero-inflated bias aur R² ka under-prediction fix hota hai.
-    """
     thr = threshold if threshold is not None else OPTIMAL_THRESHOLD
     drops = [0.0] * len(congestion_scores)
 
@@ -252,9 +244,18 @@ def predict_traffic(location: LocationInput):
             except Exception as e:
                 print(f"⚠️ TomTom API failed, using fallback speed. Error: {e}")
 
-        # ── Feature matrix (24 hours) ─────────────────────────────────────────
-        features_list = []
+        # ── Feature matrix & Recursive Auto-Regression (24 hours) ────────────
         parsed_hours  = []
+        forecast_24h  = []
+        
+        final_scores  = []
+        rf_scores     = []
+        xgb_scores    = []
+        speed_drops   = []
+        
+        # 🚀 Initialize Lags for Hour 0 (Start with 0.0 or real-time drop if available)
+        current_lag_1h = 0.0
+        current_lag_2h = 0.0
 
         for i in range(24):
             future_time = base_time + timedelta(hours=i)
@@ -266,7 +267,7 @@ def predict_traffic(location: LocationInput):
             hour_sin = float(np.sin(2 * np.pi * current_hour_scalar / 24.0))
             hour_cos = float(np.cos(2 * np.pi * current_hour_scalar / 24.0))
 
-            features_list.append([
+            current_features = [
                 hour_sin,
                 hour_cos,
                 int(future_time.weekday() >= 5),
@@ -275,40 +276,42 @@ def predict_traffic(location: LocationInput):
                 float(closest.get("visibility", 10000)),
                 float(closest["main"]["temp"]),
                 float(closest.get("wind", {}).get("speed", 0) * 3.6),
-                float(real_free_flow)
-            ])
+                float(real_free_flow),
+                float(current_lag_1h),  # 🚀 Auto-Regressive Lag 1 (Pichla Ghanta)
+                float(current_lag_2h)   # 🚀 Auto-Regressive Lag 2 (2 Ghante Pehle)
+            ]
 
-        X = pd.DataFrame(features_list, columns=FEATURE_COLUMNS).values
+            X_row = pd.DataFrame([current_features], columns=FEATURE_COLUMNS).values
 
-        # ── Classification inference ──────────────────────────────────────────
-        rf_scores = get_risk_score(rf_model, X)
+            # ── 1. Classification (Row by Row) ─────────────────────────────────
+            rf_score = get_risk_score(rf_model, X_row)[0]
+            rf_scores.append(rf_score)
 
-        if xgb_model:
-            xgb_scores   = get_risk_score(xgb_model, X)
-            final_scores = ensemble_scores(rf_scores, xgb_scores)
-            model_used   = "ensemble"
-        else:
-            xgb_scores   = [0.0] * 24
-            final_scores = rf_scores
-            model_used   = "random_forest"
+            if xgb_model:
+                xgb_score = get_risk_score(xgb_model, X_row)[0]
+                xgb_scores.append(xgb_score)
+                final_score = ensemble_scores([rf_score], [xgb_score])[0]
+                model_used  = "ensemble"
+            else:
+                xgb_score = 0.0
+                xgb_scores.append(0.0)
+                final_score = rf_score
+                model_used  = "random_forest"
+            
+            final_scores.append(final_score)
 
-        # ── CHANGE 2: Hurdle regression instead of blind regressor ────────────
-        # Pehle: xgb_reg_model.predict(X) — saare 24 rows pe blindly predict
-        # Ab:    sirf congested hours pe predict, baaki = 0.0
-        speed_drops = hurdle_speed_drop(
-            congestion_scores=final_scores,
-            reg_model=xgb_reg_model,
-            features_array=X,
-            threshold=OPTIMAL_THRESHOLD,
-        )
+            # ── 2. Hurdle Regression (Row by Row) ──────────────────────────────
+            if xgb_reg_model and final_score >= OPTIMAL_THRESHOLD:
+                drop_val = float(xgb_reg_model.predict(X_row)[0])
+                drop_val = max(0.0, drop_val)
+            else:
+                drop_val = 0.0
+            
+            speed_drops.append(drop_val)
 
-        # ── Build 24h forecast ────────────────────────────────────────────────
-        forecast_24h = []
-        for i in range(24):
-            future_time, closest = parsed_hours[i]
-            risk      = round(final_scores[i], 1)
-            label     = build_risk_label(risk)
-            drop_val  = float(speed_drops[i])
+            # ── 3. Build Forecast Dict ─────────────────────────────────────────
+            risk       = round(final_score, 1)
+            label      = build_risk_label(risk)
             pred_speed = max(0.0, float(real_free_flow) - drop_val)
 
             forecast_24h.append({
@@ -322,12 +325,18 @@ def predict_traffic(location: LocationInput):
                 "temp":                  round(closest["main"]["temp"], 1),
                 "current_temp":          round(closest["main"]["temp"], 1),
                 "humidity":              closest["main"]["humidity"],
-                "rf_score":              round(rf_scores[i], 1),
-                "xgb_score":             round(xgb_scores[i], 1) if xgb_model else None,
+                "rf_score":              round(rf_score, 1),
+                "xgb_score":             round(xgb_score, 1) if xgb_model else None,
                 "speed_drop_kmh":        round(drop_val, 1),
                 "predicted_speed_kmh":   round(pred_speed, 1),
             })
 
+            # 🚀 4. RECURSIVE UPDATE FOR NEXT HOUR
+            # Pichle ghante ka data aur peechay shift hoga, aur is ghante ki prediction Naya Lag ban jayegi!
+            current_lag_2h = current_lag_1h
+            current_lag_1h = drop_val
+
+        # Variables mapped for the current prediction block below
         current_risk       = round(final_scores[0], 1)
         current_label      = build_risk_label(current_risk)
         current_weather    = parsed_hours[0][1]
@@ -348,7 +357,6 @@ def predict_traffic(location: LocationInput):
         return {
             "current_prediction": {
                 "current_risk":          current_risk,
-                # ── CHANGE 1 applied: OPTIMAL_THRESHOLD replaces 35.0 ─────────
                 "prediction_code":       1 if current_risk >= OPTIMAL_THRESHOLD else 0,
                 "status":                f"{current_label['badge']} {current_label['level']} ({current_risk:.1f}%)",
                 "ui_color_code":         current_label["color"],
@@ -375,7 +383,7 @@ def predict_traffic(location: LocationInput):
                 "model_used":        model_used,
                 "ensemble":          xgb_model is not None,
                 "regression_active": xgb_reg_model is not None,
-                "hurdle_model":      True,          # CHANGE 2 flag
+                "hurdle_model":      True,
                 "optimal_threshold": OPTIMAL_THRESHOLD,
                 "rf_weight":         0.45 if xgb_model else 1.0,
                 "xgb_weight":        0.55 if xgb_model else 0.0,

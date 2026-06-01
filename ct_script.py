@@ -39,7 +39,7 @@ os.makedirs(os.path.dirname(RF_MODEL_PATH), exist_ok=True)
 FEATURE_COLUMNS = [
     'hour_sin', 'hour_cos', 'is_weekend', 'is_rush_hour',
     'humidity', 'visibility', 'temperature_c', 'wind_speed',
-    'free_flow_speed_kmh'
+    'free_flow_speed_kmh', 'speed_drop_lag_1h', 'speed_drop_lag_2h'
 ]
 
 
@@ -73,8 +73,23 @@ def continuous_training_pipeline():
     df["hour_sin"] = np.sin(2 * np.pi * df["hour"] / 24.0)
     df["hour_cos"] = np.cos(2 * np.pi * df["hour"] / 24.0)
 
+    df = df.sort_values(by="timestamp").reset_index(drop=True)
+
     df["target"]        = ((df["free_flow_speed_kmh"] - df["current_speed_kmh"]) > 10).astype(int)
     df["speed_drop_kmh"] = df["free_flow_speed_kmh"] - df["current_speed_kmh"]
+
+    # 🚀 DYNAMIC AUTO-REGRESSION: Create Lag Features
+    # Shift(1) means "take the value from 1 row (hour) ago"
+    if "lat" in df.columns and "lng" in df.columns:
+        df["speed_drop_lag_1h"] = df.groupby(["lat", "lng"])["speed_drop_kmh"].shift(1)
+        df["speed_drop_lag_2h"] = df.groupby(["lat", "lng"])["speed_drop_kmh"].shift(2)
+    else:
+        df["speed_drop_lag_1h"] = df["speed_drop_kmh"].shift(1)
+        df["speed_drop_lag_2h"] = df["speed_drop_kmh"].shift(2)
+
+    # Fill NaNs created by shifting the first two rows with 0.0 (assuming free-flow)
+    df["speed_drop_lag_1h"] = df["speed_drop_lag_1h"].fillna(0.0)
+    df["speed_drop_lag_2h"] = df["speed_drop_lag_2h"].fillna(0.0)
 
     optimized_features = [col for col in FEATURE_COLUMNS if col != 'hour']
     if "hour_sin" not in optimized_features:
@@ -208,23 +223,22 @@ def continuous_training_pipeline():
         ))
 
         # ── XGB Regressor Challenger ───────────────────────────────────────────
-        print("\n🚀 Tuning XGBoost Regressor...")
+        print("\n🚀 Tuning XGBoost Regressor (Adding L1/L2 Norms)...")
 
-        # ── CHANGE 5: Huber loss replaces squarederror ─────────────────────────
-        # Pehle: objective="reg:squarederror" — outlier drops (20-30 km/h) ignore hote the
-        # Ab:    objective="reg:pseudohubererror" — large errors ko sqrt-scale se penalize karo
+        # 🚀 L1 (reg_alpha) aur L2 (reg_lambda) ko Grid mein add kiya hai
         xgb_reg_grid_params = {
             'n_estimators':  [100, 200],
             'learning_rate': [0.05, 0.1],
-            'max_depth':     [4, 6]
+            'max_depth':     [4, 6],
+            'reg_alpha':     [0, 0.1, 1.0],   # L1 Penalty (Sparsity)
+            'reg_lambda':    [1.0, 5.0, 10.0] # L2 Penalty (Smoothing)
         }
         xgb_base_reg = XGBRegressor(
-            # ── CHANGE 5 applied ──────────────────────────────────────────────
-            objective="reg:pseudohubererror",
+            objective="reg:pseudohubererror", # L2 ke sath mil kar outliers ko control karega
             random_state=42,
             n_jobs=-1
         )
-        # ── CHANGE 4 applied ──────────────────────────────────────────────────
+        # TimeSeriesSplit CV wahi rahega jo tumne lagaya hua hai
         xgb_reg_grid = GridSearchCV(
             estimator=xgb_base_reg,
             param_grid=xgb_reg_grid_params,
@@ -234,7 +248,10 @@ def continuous_training_pipeline():
         )
         xgb_reg_grid.fit(X_train, y_train_reg)
         xgb_reg_challenger      = xgb_reg_grid.best_estimator_
-        reg_predictions         = xgb_reg_challenger.predict(X_test)
+        
+        # Zero-Bounding (Traffic drop cannot be negative)
+        reg_predictions         = np.maximum(0.0, xgb_reg_challenger.predict(X_test))
+        
         xgb_reg_challenger_mae  = mean_absolute_error(y_test_reg, reg_predictions)
         xgb_reg_challenger_r2   = r2_score(y_test_reg, reg_predictions)
         print(
@@ -339,8 +356,9 @@ def continuous_training_pipeline():
         dyn_mae  = xgb_reg_challenger_mae
         dyn_rmse = float(np.sqrt(mean_squared_error(y_test_reg, reg_predictions)))
         dyn_r2   = xgb_reg_challenger_r2
-        safe_y   = np.where(np.abs(y_test_reg) < 1.0, 1.0, np.abs(y_test_reg))
-        dyn_mape = float(np.mean(np.abs((y_test_reg - reg_predictions) / safe_y)))
+        # 🚀 WMAPE (Weighted MAPE) IMPLEMENTATION: Zero-inflation safe metric
+        total_actual = float(np.sum(np.abs(y_test_reg)))
+        dyn_mape = float(np.sum(np.abs(y_test_reg - reg_predictions)) / total_actual) if total_actual > 0 else 0.0
     else:
         dyn_mae = dyn_rmse = dyn_r2 = dyn_mape = 0.0
 
